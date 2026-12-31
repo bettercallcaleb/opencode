@@ -9,6 +9,7 @@ import unittest
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
 from inference_evidence import assess, relay_stream
+from network_evidence import isolated, network
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
 end = b"data: [DONE]\n\n"
@@ -23,7 +24,50 @@ def stream(body, status=200):
     return record
 
 
+def shell_part(marker):
+    output = "\n".join([marker, "Inter-| Receive | Transmit",
+                        "face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed",
+                        "lo: " + " ".join(["0"] * 16),
+                        "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT"])
+    return dict(type="tool", tool="bash", state=dict(status="completed", output=output,
+                input=dict(command="cat sample.txt /proc/net/dev /proc/net/route"),
+                metadata=dict(exit=0, truncated=False)))
+
+
 class Assurance(unittest.TestCase):
+    def test_network(self):
+        lines = shell_part("nonce")["state"]["output"].splitlines()[1:]
+        self.assertTrue(isolated(network(lines)))
+        for rows in [lines[1:], lines[:-1], ["eth0: 0", "header", "lo: failed", "Iface bogus"],
+                     lines[:2] + ["lo: 0", lines[-1]], lines + ["partial"],
+                     lines[:2] + [lines[2], lines[2], lines[-1]]]:
+            self.assertIsNone(network(rows))
+        extra = lines[:3] + [lines[2].replace("lo:", "eth0:"), lines[3]]
+        route = lines + ["lo 00000000 00000000 0001 0 0 0 00000000 0 0 0"]
+        self.assertEqual(network(extra)["interfaces"], 2)
+        self.assertEqual(network(route)["ipv4_routes"], 1)
+        for rows in [extra, route]:
+            self.assertFalse(isolated(network(rows)))
+            data = self.evidence()
+            data["network"] = network(rows)
+            self.assertEqual(inference(data, 0)["status"], "INCONCLUSIVE")
+            data["checks"]["loopback_no_ipv4_routes"] = False
+            self.assertEqual(inference(data, 1)["status"], "FAIL")
+
+    def test_shell(self):
+        for changes, expected in [({"exit": 1}, "FAIL"), ({"truncated": True}, "FAIL"),
+                                  ({"exit": None}, "INCONCLUSIVE"), ({"truncated": None}, "INCONCLUSIVE")]:
+            part = shell_part("nonce")
+            part["state"]["metadata"].update(changes)
+            data = assess([stream(chunk + end)] * 2, [part], "nonce")
+            self.assertFalse(data["checks"]["one_shell"])
+            self.assertEqual(inference(data, 1)["status"], expected)
+        part = shell_part("nonce")
+        for parts in [[part, dict(type="tool", tool="other")], [part, part]]:
+            self.assertFalse(assess([], parts, "nonce")["checks"]["one_shell"])
+        part["state"]["input"]["command"] = "different"
+        self.assertFalse(assess([], [part], "nonce")["checks"]["one_shell"])
+
     def test_build_record(self):
         with tempfile.TemporaryDirectory() as root:
             binary = Path(root) / "fixture"
@@ -53,7 +97,7 @@ class Assurance(unittest.TestCase):
         self.assertEqual(stream(chunk + end, 503), dict(http=503, done=False))
 
     def test_model(self):
-        shell = dict(tool="bash", state=dict(status="completed", output="nonce\nheader\nheader\nlo: 0\nIface"))
+        shell = shell_part("nonce")
         for answer in ["nonce", "Result nonce"]:
             parts = [dict(type="step-start"), dict(type="text", text="preface"), shell,
                      dict(type="step-start"), dict(type="text", text=answer), dict(type="step-finish", reason="stop")]
@@ -63,7 +107,7 @@ class Assurance(unittest.TestCase):
             self.assertNotIn("nonce", json.dumps(data))
 
     def test_scope(self):
-        shell = dict(tool="bash", state=dict(status="completed", output="nonce\nheader\nheader\nlo: 0\nIface"))
+        shell = shell_part("nonce")
         parts = [dict(type="text", text="nonce"), shell, dict(type="step-start"),
                  dict(type="text", text="wrong"), dict(type="step-finish", reason="stop")]
         data = assess([stream(chunk + end)] * 2, parts, "nonce")
@@ -81,7 +125,7 @@ class Assurance(unittest.TestCase):
 
     def evidence(self):
         marker = "abcdef0123456789"
-        shell = dict(tool="bash", state=dict(status="completed", output=marker + "\nheader\nheader\nlo: 0\nIface"))
+        shell = shell_part(marker)
         parts = [shell, dict(type="step-start"), dict(type="text", text=marker), dict(type="step-finish", reason="stop")]
         return assess([stream(chunk + end)] * 2, parts, marker)
 

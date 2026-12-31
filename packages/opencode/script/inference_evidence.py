@@ -1,3 +1,4 @@
+from network_evidence import isolated, network, shell_evidence, successful
 import hashlib
 import json
 
@@ -35,8 +36,10 @@ def relay_stream(response, target, record):
 
 def assess(records, parts, marker):
     tools = [p.get("state", {}) for p in parts if p.get("tool") == "bash"]
-    shell = len(tools) == 1 and tools[0].get("status") == "completed"
+    execution = shell_evidence(parts)
+    shell = successful(execution)
     lines = tools[0].get("output", "").strip().splitlines() if shell else []
+    observation = network(lines[1:])
     starts = [i for i, part in enumerate(parts) if part.get("type") == "step-start"]
     final = parts[starts[-1]:] if starts else []
     texts = [part["text"] for part in final if part.get("type") == "text"]
@@ -49,9 +52,9 @@ def assess(records, parts, marker):
         "sse_complete": bool(records) and all(r["done"] for r in records),
         "one_shell": shell,
         "shell_marker": bool(lines) and lines[0] == marker,
-        "loopback_no_ipv4_routes": len(lines) == 5 and lines[3].strip().startswith("lo:") and lines[4].startswith("Iface"),
+        "loopback_no_ipv4_routes": isolated(observation),
         "final_step": stopped and after_shell and not any(p.get("type") == "error" for p in parts),
         "answer_marker": marker in answer,
     }
-    return dict(checks=checks, requests=records, exact_format=answer == marker,
+    return dict(shell=execution, network=observation, checks=checks, requests=records, exact_format=answer == marker,
                 text_parts=len(texts), answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())

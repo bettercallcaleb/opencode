@@ -5,7 +5,7 @@ test -f "$binary"
 fixture=python@sha256:758d04216452bb905dc25d2c34792b88c111eb4306b754a4cabb655293fca8a5
 runtime=eclipse-temurin@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 flags=(--pull never --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=256m)
-code=$(cat <<'PY'
+code=$(cat "$(dirname "$0")/network_evidence.py" - <<'PY'
 import http.server, json, os, socket, time
 assert [name for _, name in socket.if_nameindex()] == ["lo"]
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -24,10 +24,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             print("requested", name)
         else:
             out = outputs[-1]
-            print("child", out)
-            assert isinstance(out,str) and "lo:" in out and "Iface" in out and "net:[" in out
-            assert [line.split(":")[0].strip() for line in out.split("Iface")[0].splitlines() if ":" in line] == ["lo"]
-            assert out.split("Iface")[1].splitlines()[1:] == [os.readlink("/proc/self/ns/net")]
+            assert len(outputs) == 1 and isinstance(out, str)
+            lines = out.strip().splitlines()
+            assert lines and lines[-1] == os.readlink("/proc/self/ns/net")
+            assert isolated(network(lines[:-1]))
             delta = dict(role="assistant",content="ISOLATED_OK")
             reason = "stop"
             print("verified child")

@@ -1,3 +1,4 @@
+from network_evidence import isolated, successful
 from assurance_build import digest, verify
 import json
 from pathlib import Path
@@ -41,7 +42,7 @@ def inference(data, code):
     if set(data) == {"requests", "incomplete"} and data["incomplete"] is True:
         bad = any(r["http"] is not None and (r["http"] != 200 or not r["done"]) for r in records)
         return dict(status=FAIL if bad else UNKNOWN, reason="CLI incomplete", evidence=data)
-    if set(data) != {"requests", "checks", "exact_format", "text_parts", "answer_chars", "answer_sha256"}:
+    if set(data) != {"shell", "network", "requests", "checks", "exact_format", "text_parts", "answer_chars", "answer_sha256"}:
         return invalid
     checks = data["checks"]
     if not isinstance(checks, dict) or set(checks) != EXPECTED or any(type(v) is not bool for v in checks.values()):
@@ -55,6 +56,24 @@ def inference(data, code):
                     sse_complete=bool(records) and all(r["done"] for r in records))
     if any(checks[k] != v for k, v in observed.items()):
         return dict(status=FAIL, reason="request evidence contradicts checks")
+    shell, net = data["shell"], data["network"]
+    if not isinstance(shell, dict) or set(shell) != {"tools", "completed", "command", "exit", "truncated"}:
+        return invalid
+    if type(shell["tools"]) is not int or shell["tools"] < 0 or any(type(shell[k]) is not bool for k in ("completed", "command")):
+        return invalid
+    if type(shell["exit"]) not in (int, type(None)) or type(shell["truncated"]) not in (bool, type(None)):
+        return invalid
+    if net is not None:
+        if not isinstance(net, dict) or set(net) != {"interfaces", "loopback", "ipv4_routes"}:
+            return invalid
+        if type(net["loopback"]) is not bool or any(type(net[k]) is not int or net[k] < 0 for k in ("interfaces", "ipv4_routes")):
+            return invalid
+    if checks["one_shell"] != successful(shell) or checks["loopback_no_ipv4_routes"] != isolated(net):
+        return invalid
+    if shell["completed"] and shell["command"] and (shell["exit"] is None or shell["truncated"] is None):
+        return dict(status=UNKNOWN, reason="missing shell metadata")
+    if successful(shell) and net is None:
+        return dict(status=UNKNOWN, reason="unreadable network output")
     size = data["answer_chars"]
     if (size and not data["text_parts"]) or (checks["answer_marker"] and size < 16):
         return invalid
