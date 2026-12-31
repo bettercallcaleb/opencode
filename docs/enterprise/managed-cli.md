@@ -43,3 +43,14 @@ python3 script/verify-local-inference.py "$BINARY_PATH"
 A temporary host gateway accepts only streaming chat requests for the fixture model. It supplies the key on the host. Only the relay container mounts the temporary Unix socket directory. The managed CLI shares the relay's network namespace with no external interface. The CLI receives a dummy key and a disposable project allowing one shell command to read a random value and local network state.
 
 The test requires two successful streams, a completed shell call, the random value in the final answer, only loopback and no IPv4 routes. Exact text formatting is reported separately. This test uses synthetic data. Other processes in that namespace could also address the relay. The test does not verify remote vLLM, per-process authorization or production deployment.
+
+## Enterprise Assurance Suite V1
+
+From a clean packages/opencode checkout, build the trusted loopback executable above. Use Python 3.11+ and a new report directory outside the checkout.
+
+    python3 -B script/test_assurance.py
+    python3 -B script/assurance.py "$BINARY_PATH" /tmp/opencode-report-001
+
+The JSON and Markdown reports cover managed model admission and MCP, the isolated shell fixture and real local inference. Each stream needs an OpenAI-compatible delta and a complete terminal [DONE] event. The final answer must contain the nonce. Exact formatting after trimming is advisory. Only answer length and digest are retained.
+
+Exit 0 means all required fixtures passed, 1 indicates an observed failure and 2 indicates insufficient evidence. NOT TESTED blocks a pass. Invocation and report I/O errors can also exit nonzero. Check the report before interpreting the exit code. The checkout SHA and binary digest identify inputs independently. They do not attest build provenance or production isolation.

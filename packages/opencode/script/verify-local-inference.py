@@ -1,3 +1,4 @@
+from inference_evidence import assess, relay_stream
 import http.client
 import http.server
 import json
@@ -37,7 +38,7 @@ async def main():
     await server.serve_forever()
 asyncio.run(main())
 """
-completed = []
+records = []
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
@@ -45,6 +46,8 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        record = dict(http=None, done=False)
+        records.append(record)
         length = int(self.headers.get("Content-Length", "0"))
         if self.path != "/v1/chat/completions" or not 0 < length <= 1048576:
             return self.send_error(403)
@@ -57,13 +60,12 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             conn.request("POST", self.path, body, {"Content-Type": "application/json", "Authorization": "Bearer " + key})
             res = conn.getresponse()
             if res.status != 200:
+                record["http"] = res.status
                 return self.send_error(502)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            while chunk := res.read1(65536):
-                self.wfile.write(chunk)
-            completed.append(res.status)
+            relay_stream(res, self.wfile, record)
         finally:
             conn.close()
 
@@ -97,21 +99,20 @@ cat >opencode.json <<'JSON'
 JSON
 timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with the exact command: cat sample.txt /proc/net/dev /proc/net/route . Do not include the period in the command. Reply with only the first line of the output.' </dev/null
 """
-            result = docker("run", "--rm", "-i", *flags, "--user=65534:65534", "--network=container:" + sidecar,
-                            "-v", str(binary) + ":/opt/cli:ro", "--entrypoint=/bin/bash", "-e", "HOME=/tmp/home",
-                            "-e", "OPENCODE_ENTERPRISE_MODE=0", runtime, "-eu", stdin=cmd.replace("MARKER", marker))
+            try:
+                result = docker("run", "--rm", "-i", *flags, "--user=65534:65534", "--network=container:" + sidecar,
+                                "-v", str(binary) + ":/opt/cli:ro", "--entrypoint=/bin/bash", "-e", "HOME=/tmp/home",
+                                "-e", "OPENCODE_ENTERPRISE_MODE=0", runtime, "-eu", stdin=cmd.replace("MARKER", marker))
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                server.shutdown()
+                print(json.dumps(dict(requests=records, incomplete=True)))
+                sys.exit(2)
             parts = [json.loads(line).get("part", {}) for line in result.splitlines()]
-            tools = [p["state"] for p in parts if p.get("tool") == "bash"]
-            if len(tools) != 1 or tools[0]["status"] != "completed":
-                sys.exit("Expected one completed shell call")
-            out = tools[0]["output"].strip().splitlines()
-            if out[0] != marker or len(out) != 5 or not out[3].strip().startswith("lo:") or not out[4].startswith("Iface"):
-                sys.exit("Unexpected shell output or network state")
-            answer = "".join(p.get("text", "") for p in parts).strip()
-            if marker not in answer or completed != [200, 200]:
-                sys.exit("Model reply or stream count mismatch")
-            print("PASS: two Qwen streams, one shell call, loopback only, no IPv4 routes, random value returned")
-            print("Exact format:", answer == marker)
+            server.shutdown()
+            evidence = assess(records, parts, marker)
+            print(json.dumps(evidence))
+            if not all(evidence["checks"].values()):
+                sys.exit(1)
         finally:
             docker("rm", "-f", sidecar)
             server.shutdown()

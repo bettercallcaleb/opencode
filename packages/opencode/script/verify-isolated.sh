@@ -60,8 +60,8 @@ timeout -k 2 30 /opt/cli run -m vllm/fixture 'Check network isolation' </dev/nul
 SH
 )
 printf '%s\n' "$result"
-grep -q ISOLATED_OK <<<"$result"
+grep -q ISOLATED_OK <<<"$result" || exit 42
 logs=$(docker logs "$server" 2>&1)
-test "$(grep -c '^verified child' <<<"$logs")" -eq 1
-test "$(grep -c '^requested ' <<<"$logs")" -eq 1
-test "$(grep -c 'POST /v1/chat/completions HTTP/1.1" 200' <<<"$logs")" -eq 2
+test "$(grep -c '^verified child' <<<"$logs")" -eq 1 || exit 42
+test "$(grep -c '^requested ' <<<"$logs")" -eq 1 || exit 42
+test "$(grep -c 'POST /v1/chat/completions HTTP/1.1" 200' <<<"$logs")" -eq 2 || exit 42

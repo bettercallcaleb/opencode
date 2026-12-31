@@ -1,0 +1,51 @@
+import hashlib
+import json
+
+
+def relay_stream(response, target, record):
+    record["http"] = response.status
+    if response.status != 200:
+        return
+    event = []
+    seen = False
+    done = False
+    for line in response:
+        target.write(line)
+        line = line.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            event.append(line[5:].lstrip(b" "))
+        if line or not event:
+            continue
+        payload = b"\n".join(event)
+        event.clear()
+        if done:
+            return
+        if payload == b"[DONE]":
+            done = True
+            continue
+        try:
+            data = json.loads(payload)
+        except ValueError:
+            return
+        if not isinstance(data, dict) or "error" in data or not isinstance(data.get("choices"), list):
+            return
+        seen |= any(isinstance(c, dict) and isinstance(c.get("delta"), dict) for c in data["choices"])
+    record["done"] = done and seen and not event and getattr(response, "length", None) in (None, 0)
+
+
+def assess(records, parts, marker):
+    tools = [p.get("state", {}) for p in parts if p.get("tool") == "bash"]
+    shell = len(tools) == 1 and tools[0].get("status") == "completed"
+    lines = tools[0].get("output", "").strip().splitlines() if shell else []
+    answer = "".join(p.get("text", "") for p in parts).strip()
+    checks = {
+        "two_requests": len(records) == 2,
+        "http_200": bool(records) and all(r["http"] == 200 for r in records),
+        "sse_complete": bool(records) and all(r["done"] for r in records),
+        "one_shell": shell,
+        "shell_marker": bool(lines) and lines[0] == marker,
+        "loopback_no_ipv4_routes": len(lines) == 5 and lines[3].strip().startswith("lo:") and lines[4].startswith("Iface"),
+        "answer_marker": marker in answer,
+    }
+    return dict(checks=checks, requests=records, exact_format=answer == marker,
+                answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())
