@@ -1,3 +1,21 @@
+# OpenCode Enterprise
+
+This independent fork of [OpenCode](https://github.com/anomalyco/opencode) focuses on running a coding agent with a single approved inference endpoint. The managed CLI pins that endpoint at build time, disables MCP connections and caps session retries.
+
+[Build the managed CLI](docs/enterprise/managed-cli.md) · [Recent commits](https://github.com/bettercallcaleb/opencode/commits/enterprise/bootstrap/)
+
+## What we test
+
+- [Managed binary](packages/opencode/script/verify-managed.ts) — conflicting runtime settings cannot select a different provider endpoint. Managed MCP connections and catalog discovery stay offline.
+- [Shell isolation](packages/opencode/script/verify-isolated.sh) — a streamed tool call checks the child process’s network namespace, interfaces and IPv4 routes.
+- [Local inference](packages/opencode/script/verify-local-inference.py) — Qwen3-4B running on llama.cpp calls the shell and returns a random value from a disposable workspace.
+
+Docker supplies network isolation in the Linux tests. Running the binary directly does not restrict shell networking. Remote gateway deployments still need separate validation.
+
+## Upstream OpenCode
+
+The installation instructions below are for upstream OpenCode. For this fork’s managed binary, use the [enterprise build guide](docs/enterprise/managed-cli.md).
+
 <p align="center">
   <a href="https://opencode.ai">
     <picture>
