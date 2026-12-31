@@ -37,7 +37,12 @@ def assess(records, parts, marker):
     tools = [p.get("state", {}) for p in parts if p.get("tool") == "bash"]
     shell = len(tools) == 1 and tools[0].get("status") == "completed"
     lines = tools[0].get("output", "").strip().splitlines() if shell else []
-    answer = "".join(p.get("text", "") for p in parts).strip()
+    starts = [i for i, part in enumerate(parts) if part.get("type") == "step-start"]
+    final = parts[starts[-1]:] if starts else []
+    texts = [part["text"] for part in final if part.get("type") == "text"]
+    answer = "".join(texts).strip()
+    stopped = bool(final) and final[-1].get("type") == "step-finish" and final[-1].get("reason") == "stop"
+    after_shell = shell and any(part.get("tool") == "bash" for part in parts[:starts[-1]]) if starts else False
     checks = {
         "two_requests": len(records) == 2,
         "http_200": bool(records) and all(r["http"] == 200 for r in records),
@@ -45,7 +50,8 @@ def assess(records, parts, marker):
         "one_shell": shell,
         "shell_marker": bool(lines) and lines[0] == marker,
         "loopback_no_ipv4_routes": len(lines) == 5 and lines[3].strip().startswith("lo:") and lines[4].startswith("Iface"),
+        "final_step": stopped and after_shell and not any(p.get("type") == "error" for p in parts),
         "answer_marker": marker in answer,
     }
     return dict(checks=checks, requests=records, exact_format=answer == marker,
-                answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())
+                text_parts=len(texts), answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())

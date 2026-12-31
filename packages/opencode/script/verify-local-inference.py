@@ -107,7 +107,7 @@ timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with 
                 server.shutdown()
                 print(json.dumps(dict(requests=records, incomplete=True)))
                 sys.exit(2)
-            parts = [json.loads(line).get("part", {}) for line in result.splitlines()]
+            parts = [event.get("part", {}) if event.get("type") != "error" else {"type": "error"} for event in map(json.loads, result.splitlines())]
             server.shutdown()
             evidence = assess(records, parts, marker)
             print(json.dumps(evidence))
