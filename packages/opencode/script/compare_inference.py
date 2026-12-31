@@ -21,9 +21,17 @@ def evaluate(raw, mode):
             return invalid
         result = trial["result"]
         row = inference(result, 0)
+        tokens = trial.get("prompt_tokens", [])
+        trace = trial.get("trace", [])
+        if not isinstance(tokens, list) or any(t is not None and (type(t) is not int or t <= 0) for t in tokens):
+            return invalid
+        keys = {"bash", "completed", "error", "exact", "whitespace", "period"}
+        if not isinstance(trace, list) or any(not isinstance(t, dict) or set(t) != keys or
+                                             any(type(v) is not bool for v in t.values()) for t in trace):
+            return invalid
         if len(trial["views"]) != 1:
             if "exit" in row:
-                return dict(eligible=False, reason="no unique tool view", tools=result["shell"]["tools"],
+                return dict(eligible=False, reason="no unique tool view", trace=trace, prompt_tokens=tokens, tools=result["shell"]["tools"],
                             requests=len(result["requests"]), failed=[k for k, v in result["checks"].items() if not v])
             return invalid
         view = trial["views"][0]
@@ -35,7 +43,7 @@ def evaluate(raw, mode):
         if "exit" not in row:
             return invalid
         failed = [k for k, v in result["checks"].items() if not v and k != "answer_marker"]
-        return dict(eligible=not failed, failed=failed, original=original, visible=visible,
+        return dict(eligible=not failed, failed=failed, trace=trace, prompt_tokens=tokens, original=original, visible=visible,
                     returned=result["checks"]["answer_marker"], exact=result["exact_format"],
                     chars=result["answer_chars"], answer_sha256=result["answer_sha256"],
                     network=result["network"])

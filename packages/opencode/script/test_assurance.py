@@ -8,7 +8,7 @@ import unittest
 
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
-from inference_evidence import assess, diagnostic_view, relay_stream
+from inference_evidence import assess, diagnostic_view, relay_stream, tool_trace
 from compare_inference import ORDERS, TRIPLE, evaluate, summary, triple_summary
 from network_evidence import ipv6_isolated, isolated, network
 
@@ -94,6 +94,27 @@ class Assurance(unittest.TestCase):
         broken = [dict(role="tool", content=content + " invalid")]
         self.assertIsNone(diagnostic_view(broken, "compact"))
         self.assertEqual(broken[0]["content"], content + " invalid")
+
+    def test_usage(self):
+        for count in [123, True, -1, "123"]:
+            usage = []
+            payload = json.dumps(dict(choices=[], usage=dict(prompt_tokens=count))).encode()
+            response = io.BytesIO(chunk + b"data: " + payload + b"\n\n" + end)
+            response.status = 200
+            record = {}
+            relay_stream(response, io.BytesIO(), record, usage)
+            self.assertTrue(record["done"])
+            self.assertEqual(usage, [123] if count == 123 else [])
+
+    def test_tool_trace(self):
+        part = shell_part("nonce")
+        part["state"]["input"]["command"] += "."
+        part["state"]["status"] = "error"
+        trace = tool_trace([part])
+        self.assertTrue(trace[0]["period"] and trace[0]["error"])
+        self.assertFalse(trace[0]["exact"])
+        self.assertNotIn("nonce", json.dumps(trace))
+        self.assertNotIn("/proc", json.dumps(trace))
 
     def test_neutral(self):
         content = shell_part("abcdef0123456789")["state"]["output"]

@@ -3,7 +3,7 @@ import hashlib
 import json
 
 
-def relay_stream(response, target, record):
+def relay_stream(response, target, record, usage=None):
     record["http"] = response.status
     if response.status != 200:
         return
@@ -30,6 +30,10 @@ def relay_stream(response, target, record):
             return
         if not isinstance(data, dict) or "error" in data or not isinstance(data.get("choices"), list):
             return
+        if usage is not None and isinstance(data.get("usage"), dict):
+            count = data["usage"].get("prompt_tokens")
+            if type(count) is int and count > 0:
+                usage.append(count)
         seen |= any(isinstance(c, dict) and isinstance(c.get("delta"), dict) for c in data["choices"])
     record["done"] = done and seen and not event and getattr(response, "length", None) in (None, 0)
 
@@ -78,3 +82,17 @@ def diagnostic_view(messages, mode):
         masked = "".join(c if c.isspace() else next(letters) for c in rest)
         outputs[0]["content"] = first + separator + masked
     return dict(original=len(content), visible=len(outputs[0]["content"]))
+
+def tool_trace(parts):
+    from network_evidence import COMMAND
+    result = []
+    for part in parts:
+        if part.get("type") != "tool":
+            continue
+        state = part.get("state", {})
+        command = state.get("input", {}).get("command")
+        result.append(dict(bash=part.get("tool") == "bash", completed=state.get("status") == "completed",
+                           error=state.get("status") == "error", exact=command == COMMAND,
+                           whitespace=isinstance(command, str) and command.split() == COMMAND.split(),
+                           period=command == COMMAND + "."))
+    return result

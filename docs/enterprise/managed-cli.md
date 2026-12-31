@@ -79,3 +79,5 @@ The runner writes individual pair files and diagnostic.json. The summary counts 
     python3 -B script/compare_inference.py "$BINARY_PATH" /tmp/opencode-blocks-001 6 --triple
 
 Use a multiple of six blocks to run every ordering of full, compact and neutral once per cycle. Each block shares one random value. Neutral keeps the first line and whitespace positions, replacing other characters with cycling letters from a fixed string. It controls for character count, not tokenizer length. Only complete blocks with equal full and neutral visible lengths enter the totals. Inspect excluded blocks in diagnostic.json. No arm changes the underlying shell or network checks.
+
+Diagnostics request streaming usage. Each prompt_tokens entry counts the server-reported input for a completed HTTP 200 stream, including the surrounding conversation. Missing or ambiguous usage is null. Compare second requests only in eligible trials. The trace records tool type, completion, error and command comparison flags without storing command or error text. A mismatch alone does not establish why a tool failed.

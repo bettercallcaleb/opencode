@@ -1,4 +1,4 @@
-from inference_evidence import assess, diagnostic_view, relay_stream
+from inference_evidence import assess, diagnostic_view, relay_stream, tool_trace
 import re
 import http.client
 import http.server
@@ -44,6 +44,7 @@ mode = sys.argv[2] if len(sys.argv) == 3 else None
 if mode not in (None, "full", "compact", "neutral") or len(sys.argv) > 3:
     sys.exit("Invalid diagnostic mode")
 views = []
+tokens = []
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
@@ -65,6 +66,9 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             if view:
                 views.append(view)
                 body = json.dumps(data).encode()
+        if mode:
+            data["stream_options"] = {"include_usage": True}
+            body = json.dumps(data).encode()
         conn = http.client.HTTPConnection("127.0.0.1", 9999, timeout=60)
         try:
             conn.request("POST", self.path, body, {"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -75,7 +79,10 @@ class Gateway(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            relay_stream(res, self.wfile, record)
+            usage = []
+            relay_stream(res, self.wfile, record, usage if mode else None)
+            if mode:
+                tokens.append(usage[0] if len(usage) == 1 and record["done"] else None)
         finally:
             conn.close()
 
@@ -123,7 +130,7 @@ timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with 
             server.shutdown()
             evidence = assess(records, parts, marker)
             if mode:
-                print(json.dumps(dict(diagnostic=mode, views=views, result=evidence)))
+                print(json.dumps(dict(diagnostic=mode, views=views, result=evidence, prompt_tokens=tokens, trace=tool_trace(parts))))
                 sys.exit(0 if views else 2)
             print(json.dumps(evidence))
             if not all(evidence["checks"].values()):
