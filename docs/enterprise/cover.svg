@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title desc">
+  <title id="title">OpenCode Enterprise</title>
+  <desc id="desc">Managed CLI for controlled inference. Three stacked layers represent the executable, agent and runtime.</desc>
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#294257"/>
+    </pattern>
+    <linearGradient id="surface" x2="1" y2="1">
+      <stop stop-color="#10464a"/><stop offset="1" stop-color="#0c2136"/>
+    </linearGradient>
+    <path id="plate" d="M0 -68 146 0 0 68 -146 0Z"/>
+  </defs>
+  <rect width="1200" height="330" rx="18" fill="#09121f"/>
+  <rect x="610" y="12" width="576" height="306" fill="url(#grid)"/>
+  <g font-family="monospace" font-size="16" letter-spacing="2">
+    <path d="m58 46 10 9-10 9m16 0h13" fill="none" stroke="#64f1d2" stroke-width="4"/>
+    <text x="108" y="61" fill="#a8c2d6">BETTERCALLCALEB / SYSTEMS ENGINEERING</text>
+    <text x="56" y="286" fill="#a8c2d6">MANAGED CLI  /  CONTROLLED INFERENCE</text>
+  </g>
+  <g font-family="Arial, sans-serif" font-weight="700" font-size="88" letter-spacing="-4">
+    <text x="52" y="155" fill="#f1f7ff">OpenCode</text>
+    <text x="52" y="237" fill="#64f1d2">Enterprise</text>
+  </g>
+  <g transform="translate(908 116)" stroke-linejoin="round" stroke-width="2" fill="none">
+    <path d="M-300 80h84l70 -32M146 48l80 -38h58M0 164v35M-237 -68h96l46 23" stroke="#395b7b"/>
+    <g fill="#64f1d2"><circle cx="-300" cy="80" r="4"/><circle cx="226" cy="10" r="4"/><circle cx="-237" cy="-68" r="4"/></g>
+    <path d="M-146 0v96M146 0v96M0 68v96" stroke="#3e789a" stroke-dasharray="4 5"/>
+    <use href="#plate" y="96" fill="#0c1c31" stroke="#517bff"/>
+    <use href="#plate" y="48" fill="#102946" stroke="#49adf7"/>
+    <use href="#plate" fill="url(#surface)" stroke="#64f1d2"/>
+    <path d="M-146 0v9L0 77l146 -68V0L0 68Z" fill="#187672" stroke="#64f1d2"/>
+    <path d="M-48 -7 -18 7 -48 21M-7 20h46" stroke="#c4fff2" stroke-width="8" transform="translate(0 -6)"/>
+    <path d="M-114 20v96M114 20v96" stroke="#62dcd9" stroke-dasharray="3 5"/>
+    <path d="M-179 0h-20m10 -10v20M179 96h20m-10 -10v20" stroke="#7292b9"/>
+  </g>
+</svg>

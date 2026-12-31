@@ -1,147 +1,84 @@
+![OpenCode Enterprise — managed CLI for controlled inference](docs/enterprise/cover.svg)
+
+[Build guide](docs/enterprise/managed-cli.md) · [Acceptance tests](#what-the-tests-observed) · [Engineering history](https://github.com/bettercallcaleb/opencode/commits/enterprise/bootstrap/) · [简体中文](README.zh.md)
+
 # OpenCode Enterprise
 
-This independent fork of [OpenCode](https://github.com/anomalyco/opencode) focuses on running a coding agent with a single approved inference endpoint. The managed CLI pins that endpoint at build time, disables MCP connections and caps session retries.
+**Give a coding agent a shell. Can you still account for where its traffic goes?**
 
-[Build the managed CLI](docs/enterprise/managed-cli.md) · [Recent commits](https://github.com/bettercallcaleb/opencode/commits/enterprise/bootstrap/)
+This independent fork builds a managed OpenCode CLI for teams that run their own inference infrastructure. The build pins one inference base URL. The deployment controls network access for the CLI and every process it starts. Three executable tests check how those controls interact.
 
-## What we test
+**Status** · Linux x64 engineering preview · Bun 1.3.14 · [MIT](LICENSE)
 
-- [Managed binary](packages/opencode/script/verify-managed.ts) — conflicting runtime settings cannot select a different provider endpoint. Managed MCP connections and catalog discovery stay offline.
-- [Shell isolation](packages/opencode/script/verify-isolated.sh) — a streamed tool call checks the child process’s network namespace, interfaces and IPv4 routes.
-- [Local inference](packages/opencode/script/verify-local-inference.py) — Qwen3-4B running on llama.cpp calls the shell and returns a random value from a disposable workspace.
+## One agent, two enforcement points
 
-Docker supplies network isolation in the Linux tests. Running the binary directly does not restrict shell networking. Remote gateway deployments still need separate validation.
+The managed binary decides which model provider it will use. A shell command runs outside that provider code, so the Linux test also puts the agent and its children in a network namespace with only loopback.
 
-## Upstream OpenCode
+```mermaid
+flowchart TB
+    subgraph isolated["Docker · loopback only"]
+        A["Managed CLI"] -->|"executes"| B["Shell child"]
+        B -->|"tool output"| A
+        A -->|"streaming HTTP"| C["Local relay"]
+    end
+    C -->|"Unix socket"| D["Host gateway"]
+    D -->|"adds API key"| E["llama.cpp · Qwen3-4B"]
+```
 
-The installation instructions below are for upstream OpenCode. For this fork’s managed binary, use the [enterprise build guide](docs/enterprise/managed-cli.md).
+The API key stays on the host. The relay container alone mounts the socket directory. **Any process sharing the loopback namespace can reach the relay.** A deployment that needs per-process authorization must enforce it separately.
 
-<p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset="packages/console/app/src/asset/logo-ornate-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset="packages/console/app/src/asset/logo-ornate-light.svg" media="(prefers-color-scheme: light)">
-      <img src="packages/console/app/src/asset/logo-ornate-light.svg" alt="OpenCode logo">
-    </picture>
-  </a>
-</p>
-<p align="center">The open source AI coding agent.</p>
-<p align="center">
-  <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
-  <a href="https://www.npmjs.com/package/opencode-ai"><img alt="npm" src="https://img.shields.io/npm/v/opencode-ai?style=flat-square" /></a>
-  <a href="https://github.com/anomalyco/opencode/actions/workflows/publish.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/anomalyco/opencode/publish.yml?style=flat-square&branch=dev" /></a>
-</p>
+## What changes in the managed binary
 
-<p align="center">
-  <a href="README.md">English</a> |
-  <a href="README.zh.md">简体中文</a> |
-  <a href="README.zht.md">繁體中文</a> |
-  <a href="README.ko.md">한국어</a> |
-  <a href="README.de.md">Deutsch</a> |
-  <a href="README.es.md">Español</a> |
-  <a href="README.fr.md">Français</a> |
-  <a href="README.it.md">Italiano</a> |
-  <a href="README.da.md">Dansk</a> |
-  <a href="README.ja.md">日本語</a> |
-  <a href="README.pl.md">Polski</a> |
-  <a href="README.ru.md">Русский</a> |
-  <a href="README.bs.md">Bosanski</a> |
-  <a href="README.ar.md">العربية</a> |
-  <a href="README.no.md">Norsk</a> |
-  <a href="README.br.md">Português (Brasil)</a> |
-  <a href="README.th.md">ไทย</a> |
-  <a href="README.tr.md">Türkçe</a> |
-  <a href="README.uk.md">Українська</a> |
-  <a href="README.bn.md">বাংলা</a> |
-  <a href="README.gr.md">Ελληνικά</a> |
-  <a href="README.vi.md">Tiếng Việt</a>
-</p>
+| Decision                    | Behavior                                                                                                                                           | Implementation                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Where inference goes        | A missing or invalid endpoint stops the build. Changing the approved URL requires a rebuild.                                                       | [Build](packages/opencode/script/build.ts) · [URL policy](packages/core/src/provider/enterprise.ts)            |
+| Who selects enterprise mode | The compiled endpoint activates enterprise mode even when the runtime flag is set to `0`.                                                          | [Flags](packages/core/src/flag/flag.ts)                                                                        |
+| Whether MCP can connect     | Configured servers are marked disabled before connection or catalog discovery begins.                                                              | [MCP initialization](packages/opencode/src/mcp/index.ts)                                                       |
+| How long to keep retrying   | Each enterprise session retry cycle allows two retries. A requested delay above 10 seconds ends the cycle. This does not bound total request time. | [Retry policy](packages/opencode/src/session/retry.ts) · [Tests](packages/opencode/test/session/retry.test.ts) |
 
-[![OpenCode Terminal UI](packages/web/src/assets/lander/screenshot.png)](https://opencode.ai)
+## What the tests observed
+
+[Source snapshot](https://github.com/bettercallcaleb/opencode/tree/4444c1cc97e9b3465c7b8d50e40858ab371bc4e5) · Linux x64 · RTX 3060 · Qwen3-4B Q4_K_M · 16,384-token context
+
+| Check                                                                    | Observation                                                                                                                                                                                   |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Provider admission and MCP](packages/opencode/script/verify-managed.ts) | Only the approved fixture model appeared under conflicting settings. The development CLI reached the test server in both MCP modes. The managed binary sent **zero requests** to that server. |
+| [Shell isolation](packages/opencode/script/verify-isolated.sh)           | A scripted streaming response invoked the real shell. The child reported **one interface** (`lo`), **zero IPv4 routes** and the same network namespace as the fixture.                        |
+| [Live inference](packages/opencode/script/verify-local-inference.py)     | **3 of 4 runs passed** with a real model. Each pass required two successful streams, one completed shell call, the expected network state and the random file value in the answer.            |
+
+The live test writes a fresh random value before each run. The model must retrieve it through the shell. The first run failed a combined reply and stream-count check, so the cause remains unresolved. All three repeats passed. Only one returned the value without extra text. This small sample demonstrates the integration and its variability.
+
+## Build and verify
+
+From a trusted checkout with Bun 1.3.14 and workspace dependencies installed, build the local test artifact. The example address is for the acceptance fixtures.
+
+```bash
+cd packages/opencode
+OPENCODE_CHANNEL=enterprise \
+OPENCODE_ENTERPRISE_VLLM_BASE_URL=http://127.0.0.1:9999/v1 \
+bun script/build.ts --enterprise --single --skip-install
+```
+
+Use the executable path printed by the build smoke test. The first check needs no GPU.
+
+```bash
+read -r -p "Managed CLI path: " BINARY_PATH
+bun script/verify-managed.ts "$BINARY_PATH"
+```
+
+For the two Docker tests, follow the [image and local inference prerequisites](docs/enterprise/managed-cli.md). Both tests use disposable workspaces.
+
+```bash
+bash script/verify-isolated.sh "$BINARY_PATH"
+python3 script/verify-local-inference.py "$BINARY_PATH"
+```
+
+## Deployment boundary
+
+The operator approves the URL and distributes the binary. URL validation cannot establish who owns a destination. Keep secrets out of the compiled URL. Running the executable directly leaves shell networking under host policy.
+
+The tests above cover a local inference topology. Remote vLLM routing, enterprise DNS policy and production authorization still require deployment-specific verification. The [runtime egress audit](docs/enterprise/runtime-egress-audit.md) records the original design and its limitations.
 
 ---
 
-### Installation
-
-```bash
-# YOLO
-curl -fsSL https://opencode.ai/install | bash
-
-# Package managers
-npm i -g opencode-ai@latest        # or bun/pnpm/yarn
-scoop install opencode             # Windows
-choco install opencode             # Windows
-brew install anomalyco/tap/opencode # macOS and Linux (recommended, always up to date)
-brew install opencode              # macOS and Linux (official brew formula, updated less)
-sudo pacman -S opencode            # Arch Linux (Stable)
-paru -S opencode-bin               # Arch Linux (Latest from AUR)
-mise use -g opencode               # Any OS
-nix run nixpkgs#opencode           # or github:anomalyco/opencode for latest dev branch
-```
-
-> [!TIP]
-> Remove versions older than 0.1.x before installing.
-
-### Desktop App (BETA)
-
-OpenCode is also available as a desktop application. Download directly from the [releases page](https://github.com/anomalyco/opencode/releases) or [opencode.ai/download](https://opencode.ai/download).
-
-| Platform              | Download                           |
-| --------------------- | ---------------------------------- |
-| macOS (Apple Silicon) | `opencode-desktop-mac-arm64.dmg`   |
-| macOS (Intel)         | `opencode-desktop-mac-x64.dmg`     |
-| Windows               | `opencode-desktop-windows-x64.exe` |
-| Linux                 | `.deb`, `.rpm`, or `.AppImage`     |
-
-```bash
-# macOS (Homebrew)
-brew install --cask opencode-desktop
-# Windows (Scoop)
-scoop bucket add extras; scoop install extras/opencode-desktop
-```
-
-#### Installation Directory
-
-The install script respects the following priority order for the installation path:
-
-1. `$OPENCODE_INSTALL_DIR` - Custom installation directory
-2. `$XDG_BIN_DIR` - XDG Base Directory Specification compliant path
-3. `$HOME/bin` - Standard user binary directory (if it exists or can be created)
-4. `$HOME/.opencode/bin` - Default fallback
-
-```bash
-# Examples
-OPENCODE_INSTALL_DIR=/usr/local/bin curl -fsSL https://opencode.ai/install | bash
-XDG_BIN_DIR=$HOME/.local/bin curl -fsSL https://opencode.ai/install | bash
-```
-
-### Agents
-
-OpenCode includes two built-in agents you can switch between with the `Tab` key.
-
-- **build** - Default, full-access agent for development work
-- **plan** - Read-only agent for analysis and code exploration
-  - Denies file edits by default
-  - Asks permission before running bash commands
-  - Ideal for exploring unfamiliar codebases or planning changes
-
-Also included is a **general** subagent for complex searches and multistep tasks.
-This is used internally and can be invoked using `@general` in messages.
-
-Learn more about [agents](https://opencode.ai/docs/agents).
-
-### Documentation
-
-For more info on how to configure OpenCode, [**head over to our docs**](https://opencode.ai/docs).
-
-### Contributing
-
-If you're interested in contributing to OpenCode, please read our [contributing docs](./CONTRIBUTING.md) before submitting a pull request.
-
-### Building on OpenCode
-
-If you are working on a project that's related to OpenCode and is using "opencode" as part of its name, for example "opencode-dashboard" or "opencode-mobile", please add a note to your README to clarify that it is not built by the OpenCode team and is not affiliated with us in any way.
-
----
-
-**Join our community** [Discord](https://discord.gg/opencode) | [X.com](https://x.com/opencode)
+Maintained by [Caleb Gong](https://github.com/bettercallcaleb). This independent fork is built on [OpenCode](https://github.com/anomalyco/opencode) and has no affiliation with the upstream team. The upstream team does not build or endorse this edition.
