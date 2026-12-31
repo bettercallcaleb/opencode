@@ -9,7 +9,7 @@ import unittest
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
 from inference_evidence import assess, diagnostic_view, relay_stream, tool_trace
-from compare_inference import ORDERS, TRIPLE, evaluate, summary, triple_summary
+from compare_inference import matched_summary, ORDERS, TRIPLE, evaluate, summary, triple_summary
 from network_evidence import ipv6_isolated, isolated, network
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
@@ -115,6 +115,22 @@ class Assurance(unittest.TestCase):
         self.assertFalse(trace[0]["exact"])
         self.assertNotIn("nonce", json.dumps(trace))
         self.assertNotIn("/proc", json.dumps(trace))
+
+    def test_matched(self):
+        a = dict(eligible=True, prompt_tokens=[10, 20], returned=True, exact=False)
+        pairs = [dict(full=a, matched=dict(a, prompt_tokens=t)) for t in ([10, 20], [10, 21], [10, None], [])]
+        result = matched_summary(pairs)
+        self.assertEqual(result["eligible"], 1)
+        self.assertEqual(result["returned"]["both"], 1)
+        self.assertEqual(len(result["excluded"]), 3)
+
+    def test_token_padding(self):
+        content = shell_part("abcdef0123456789")["state"]["output"] + "  "
+        messages = [dict(role="tool", content=content)]
+        counts = iter([40, 30, 40])
+        view = diagnostic_view(messages, "matched", lambda _: next(counts))
+        self.assertEqual(view["visible"], len(content) + 60)
+        self.assertTrue(messages[0]["content"].endswith(" river  "))
 
     def test_neutral(self):
         content = shell_part("abcdef0123456789")["state"]["output"]

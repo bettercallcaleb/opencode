@@ -65,7 +65,7 @@ def assess(records, parts, marker):
                 text_parts=len(texts), answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())
 
 
-def diagnostic_view(messages, mode):
+def diagnostic_view(messages, mode, count=None):
     outputs = [m for m in messages if m.get("role") == "tool"]
     if len(outputs) != 1 or not isinstance(outputs[0].get("content"), str):
         return None
@@ -76,11 +76,20 @@ def diagnostic_view(messages, mode):
         return None
     if mode == "compact":
         outputs[0]["content"] = first
-    if mode == "neutral":
+    if mode in ("neutral", "matched"):
         from itertools import cycle
         letters = cycle("willowmeadowcloudrivergardenstone")
         masked = "".join(c if c.isspace() else next(letters) for c in rest)
-        outputs[0]["content"] = first + separator + masked
+        candidate = first + separator + masked
+        if mode == "matched":
+            target = count(content)
+            gap = target - count(candidate)
+            if not 0 <= gap <= 2048:
+                return None
+            candidate = candidate.rstrip() + " river" * gap + candidate[len(candidate.rstrip()):]
+            if count(candidate) != target:
+                return None
+        outputs[0]["content"] = candidate
     return dict(original=len(content), visible=len(outputs[0]["content"]))
 
 def tool_trace(parts):
@@ -91,7 +100,12 @@ def tool_trace(parts):
             continue
         state = part.get("state", {})
         command = state.get("input", {}).get("command")
-        result.append(dict(bash=part.get("tool") == "bash", completed=state.get("status") == "completed",
+        words = command.split() if isinstance(command, str) else []
+        expected = COMMAND.split()
+        result.append(dict(missing=any(w not in words for w in expected),
+                           extra=any(w not in expected for w in words),
+                           reordered=sorted(words) == sorted(expected) and words != expected,
+                           bash=part.get("tool") == "bash", completed=state.get("status") == "completed",
                            error=state.get("status") == "error", exact=command == COMMAND,
                            whitespace=isinstance(command, str) and command.split() == COMMAND.split(),
                            period=command == COMMAND + "."))

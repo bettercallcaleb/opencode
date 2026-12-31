@@ -25,7 +25,7 @@ def evaluate(raw, mode):
         trace = trial.get("trace", [])
         if not isinstance(tokens, list) or any(t is not None and (type(t) is not int or t <= 0) for t in tokens):
             return invalid
-        keys = {"bash", "completed", "error", "exact", "whitespace", "period"}
+        keys = {"missing", "extra", "reordered", "bash", "completed", "error", "exact", "whitespace", "period"}
         if not isinstance(trace, list) or any(not isinstance(t, dict) or set(t) != keys or
                                              any(type(v) is not bool for v in t.values()) for t in trace):
             return invalid
@@ -38,7 +38,7 @@ def evaluate(raw, mode):
         original, visible = view["original"], view["visible"]
         if type(original) is not int or type(visible) is not int or original <= 16:
             return invalid
-        if visible != (16 if mode == "compact" else original):
+        if mode != "matched" and visible != (16 if mode == "compact" else original):
             return invalid
         if "exit" not in row:
             return invalid
@@ -78,7 +78,26 @@ def triple_summary(blocks):
     return dict(attempted=len(blocks), eligible=len(valid), excluded=excluded, **totals)
 
 
-def main(binary, folder, count, triple=False):
+def matched_summary(pairs):
+    valid = []
+    excluded = []
+    for i, pair in enumerate(pairs, 1):
+        a, b = pair["full"], pair["matched"]
+        if not a["eligible"] or not b["eligible"]:
+            excluded.append(dict(pair=i, reason="incomplete trial"))
+            continue
+        tokens = a["prompt_tokens"]
+        if len(tokens) != 2 or None in tokens or tokens != b["prompt_tokens"]:
+            excluded.append(dict(pair=i, reason="missing or unequal usage"))
+            continue
+        valid.append(dict(full=a, compact=b))
+    result = summary(valid)
+    for field in ("returned", "exact"):
+        result[field]["matched"] = result[field].pop("compact")
+    return dict(result, attempted=len(pairs), excluded=excluded)
+
+
+def main(binary, folder, count, triple=False, matched=False):
     if triple and count % len(ORDERS):
         sys.exit("Use a multiple of six blocks")
     if count < 2 or count % 2:
@@ -93,6 +112,8 @@ def main(binary, folder, count, triple=False):
     for index in range(count):
         token = secrets.token_hex(8)
         order = MODES if index % 2 == 0 else MODES[::-1]
+        if matched:
+            order = tuple("matched" if m == "compact" else m for m in order)
         if triple:
             order = ORDERS[index % len(ORDERS)]
         pair = dict(order=order)
@@ -109,7 +130,7 @@ def main(binary, folder, count, triple=False):
     if snapshot() != start or verify(binary, start["git"], "", start["bun"], digest(binary)) != record:
         sys.exit("Build evidence changed")
     report = dict(diagnostic=True, build=start, binary_sha256=checksum, record_sha256=record["record_sha256"],
-                  summary=triple_summary(pairs) if triple else summary(pairs))
+                  summary=matched_summary(pairs) if matched else triple_summary(pairs) if triple else summary(pairs))
     report["blocks" if triple else "pairs"] = pairs
     (folder / "diagnostic.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["summary"]))
@@ -122,6 +143,8 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("count", type=int)
-    parser.add_argument("--triple", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--triple", action="store_true")
+    group.add_argument("--matched", action="store_true")
     args = parser.parse_args()
-    sys.exit(main(args.binary.resolve(), args.output, args.count, args.triple))
+    sys.exit(main(args.binary.resolve(), args.output, args.count, args.triple, args.matched))

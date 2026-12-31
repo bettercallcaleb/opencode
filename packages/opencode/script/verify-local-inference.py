@@ -41,10 +41,23 @@ asyncio.run(main())
 """
 records = []
 mode = sys.argv[2] if len(sys.argv) == 3 else None
-if mode not in (None, "full", "compact", "neutral") or len(sys.argv) > 3:
+if mode not in (None, "full", "compact", "neutral", "matched") or len(sys.argv) > 3:
     sys.exit("Invalid diagnostic mode")
 views = []
 tokens = []
+
+
+def count_tokens(content):
+    conn = http.client.HTTPConnection("127.0.0.1", 9999, timeout=10)
+    try:
+        body = json.dumps(dict(content=content, add_special=False))
+        conn.request("POST", "/tokenize", body, {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Tokenizer unavailable")
+        return len(json.load(response)["tokens"])
+    finally:
+        conn.close()
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
@@ -62,7 +75,7 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         if data.get("model") != "qwen3-4b" or data.get("stream") is not True:
             return self.send_error(403)
         if mode and len(records) == 2:
-            view = diagnostic_view(data["messages"], mode)
+            view = diagnostic_view(data["messages"], mode, count_tokens)
             if view:
                 views.append(view)
                 body = json.dumps(data).encode()
