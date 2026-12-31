@@ -72,4 +72,9 @@ def diagnostic_view(messages, mode):
         return None
     if mode == "compact":
         outputs[0]["content"] = first
+    if mode == "neutral":
+        from itertools import cycle
+        letters = cycle("willowmeadowcloudrivergardenstone")
+        masked = "".join(c if c.isspace() else next(letters) for c in rest)
+        outputs[0]["content"] = first + separator + masked
     return dict(original=len(content), visible=len(outputs[0]["content"]))

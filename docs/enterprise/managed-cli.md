@@ -73,3 +73,9 @@ The Linux fixtures also read /proc/net/if_inet6 and /proc/net/ipv6_route. This l
 Use an even pair count and a fresh output directory. Each pair uses the same fresh random marker in two disposable runs, alternating which mode runs first. Both execute the same command. On the second inference request only, compact mode forwards just the first line of a valid dual-stack tool response. Full mode retains the entire response. The original CLI events still supply all shell and network evidence. This measures the effect of removing network text, including its content and length. Sampling and runtime state can vary.
 
 The runner writes individual pair files and diagnostic.json. The summary counts only pairs where both runs produced valid observations and passed the non-answer checks. The full and compact counters mean only that mode succeeded. Review excluded runs separately. Exit 2 indicates incomplete pairs. Exit 0 indicates complete measurements regardless of model accuracy. Diagnostic output cannot substitute for a normal assurance report.
+
+### Equal-character diagnostic
+
+    python3 -B script/compare_inference.py "$BINARY_PATH" /tmp/opencode-blocks-001 6 --triple
+
+Use a multiple of six blocks to run every ordering of full, compact and neutral once per cycle. Each block shares one random value. Neutral keeps the first line and whitespace positions, replacing other characters with cycling letters from a fixed string. It controls for character count, not tokenizer length. Only complete blocks with equal full and neutral visible lengths enter the totals. Inspect excluded blocks in diagnostic.json. No arm changes the underlying shell or network checks.

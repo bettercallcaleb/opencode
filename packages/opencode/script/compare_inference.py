@@ -1,3 +1,4 @@
+from itertools import permutations
 import json
 from pathlib import Path
 import secrets
@@ -8,6 +9,8 @@ from assurance import inference, unique
 from assurance_build import digest, snapshot, verify
 
 MODES = ("full", "compact")
+TRIPLE = MODES + ("neutral",)
+ORDERS = tuple(permutations(TRIPLE))
 
 
 def evaluate(raw, mode):
@@ -52,7 +55,24 @@ def summary(pairs):
     return dict(attempted=len(pairs), eligible=len(valid), **counts)
 
 
-def main(binary, folder, count):
+def triple_summary(blocks):
+    valid = []
+    excluded = []
+    for i, block in enumerate(blocks, 1):
+        missing = [m for m in TRIPLE if not block[m]["eligible"]]
+        if missing:
+            excluded.append(dict(block=i, incomplete=missing))
+        elif block["full"]["visible"] != block["neutral"]["visible"]:
+            excluded.append(dict(block=i, reason="length mismatch"))
+        else:
+            valid.append(block)
+    totals = {field: {m: sum(b[m][field] for b in valid) for m in TRIPLE} for field in ("returned", "exact")}
+    return dict(attempted=len(blocks), eligible=len(valid), excluded=excluded, **totals)
+
+
+def main(binary, folder, count, triple=False):
+    if triple and count % len(ORDERS):
+        sys.exit("Use a multiple of six blocks")
     if count < 2 or count % 2:
         sys.exit("Use an even number of pairs")
     start = snapshot()
@@ -65,6 +85,8 @@ def main(binary, folder, count):
     for index in range(count):
         token = secrets.token_hex(8)
         order = MODES if index % 2 == 0 else MODES[::-1]
+        if triple:
+            order = ORDERS[index % len(ORDERS)]
         pair = dict(order=order)
         for mode in order:
             try:
@@ -74,16 +96,24 @@ def main(binary, folder, count):
             except (OSError, subprocess.TimeoutExpired):
                 pair[mode] = dict(eligible=False, reason="runner unavailable or timed out")
         pairs.append(pair)
-        (folder / f"pair-{index+1}.json").write_text(json.dumps(pair, indent=2) + "\n")
+        label = "block" if triple else "pair"
+        (folder / f"{label}-{index+1}.json").write_text(json.dumps(pair, indent=2) + "\n")
     if snapshot() != start or verify(binary, start["git"], "", start["bun"], digest(binary)) != record:
         sys.exit("Build evidence changed")
     report = dict(diagnostic=True, build=start, binary_sha256=checksum, record_sha256=record["record_sha256"],
-                  summary=summary(pairs), pairs=pairs)
+                  summary=triple_summary(pairs) if triple else summary(pairs))
+    report["blocks" if triple else "pairs"] = pairs
     (folder / "diagnostic.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["summary"]))
     return 0 if report["summary"]["eligible"] == count else 2
 
 
 if __name__ == "__main__":
-    main_binary, output, pairs = sys.argv[1:]
-    sys.exit(main(Path(main_binary).resolve(), Path(output), int(pairs)))
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("count", type=int)
+    parser.add_argument("--triple", action="store_true")
+    args = parser.parse_args()
+    sys.exit(main(args.binary.resolve(), args.output, args.count, args.triple))

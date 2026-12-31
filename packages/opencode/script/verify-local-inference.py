@@ -41,7 +41,7 @@ asyncio.run(main())
 """
 records = []
 mode = sys.argv[2] if len(sys.argv) == 3 else None
-if mode not in (None, "full", "compact") or len(sys.argv) > 3:
+if mode not in (None, "full", "compact", "neutral") or len(sys.argv) > 3:
     sys.exit("Invalid diagnostic mode")
 views = []
 

@@ -9,7 +9,7 @@ import unittest
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
 from inference_evidence import assess, diagnostic_view, relay_stream
-from compare_inference import evaluate, summary
+from compare_inference import ORDERS, TRIPLE, evaluate, summary, triple_summary
 from network_evidence import ipv6_isolated, isolated, network
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
@@ -94,6 +94,29 @@ class Assurance(unittest.TestCase):
         broken = [dict(role="tool", content=content + " invalid")]
         self.assertIsNone(diagnostic_view(broken, "compact"))
         self.assertEqual(broken[0]["content"], content + " invalid")
+
+    def test_neutral(self):
+        content = shell_part("abcdef0123456789")["state"]["output"]
+        messages = [dict(role="tool", content=content)]
+        view = diagnostic_view(messages, "neutral")
+        masked = messages[0]["content"]
+        self.assertEqual(view["visible"], len(content))
+        self.assertEqual(masked[:17], content[:17])
+        self.assertNotIn("Iface", masked)
+        self.assertEqual([i for i, c in enumerate(content) if c.isspace()],
+                         [i for i, c in enumerate(masked) if c.isspace()])
+
+    def test_triples(self):
+        self.assertEqual(len(set(ORDERS)), 6)
+        for mode in TRIPLE:
+            self.assertEqual([sum(o[i] == mode for o in ORDERS) for i in range(3)], [2, 2, 2])
+        block = {m: dict(eligible=True, visible=16 if m == "compact" else 972,
+                         returned=m != "full", exact=False) for m in TRIPLE}
+        failed = dict(block, compact=dict(eligible=False))
+        mismatch = dict(block, neutral=dict(block["neutral"], visible=971))
+        result = triple_summary([block, failed, mismatch])
+        self.assertEqual((result["attempted"], result["eligible"]), (3, 1))
+        self.assertEqual(result["returned"], dict(full=0, neutral=1, compact=1))
 
     def test_diagnostic_pairs(self):
         trial = dict(diagnostic="compact", views=[dict(original=972, visible=16)], result=self.evidence())
