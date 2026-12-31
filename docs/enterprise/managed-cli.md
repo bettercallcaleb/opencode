@@ -23,3 +23,11 @@ The verifier checks model admission with missing and conflicting runtime setting
 Distribute only the approved opencode-enterprise artifact. Record its digest and restrict binary replacement through the deployment platform. Changing the approved endpoint requires a rebuild. Missing or invalid build endpoints abort the managed build. Runtime environment overrides do not change the pinned endpoint or disable enterprise mode.
 
 The regular build and source entry point remain configurable. The managed build skips the embedded web UI, model snapshot download and release upload. Shell commands and child processes still require independent network controls. This test does not establish host-wide containment.
+
+## Linux x64 isolated shell acceptance test
+
+From packages/opencode run `script/verify-isolated.sh "$BINARY_PATH"` with the loopback test build. Docker must have both image digests listed in the script available locally. The test never pulls images. Use a trusted binary and an isolated test host.
+
+The mock inference server uses Docker network mode none. The CLI shares that network namespace and runs as a non-root user with a read-only root filesystem, temporary workspace, dropped capabilities and no host mounts except the read-only test executable. A synthetic streaming reply requests the real shell tool. The test project permits inspection of /proc/net and /proc/self/ns. The server checks the returned loopback-only interface list, empty IPv4 route table and matching network namespace before sending its final reply. The test requires exactly two successful inference requests.
+
+This verifies one local-only deployment topology. The container runtime supplies isolation. Running the executable directly does not enforce this policy. Processes sharing loopback can reach each other's listeners. A remote inference gateway requires its own deployment controls and acceptance tests.
