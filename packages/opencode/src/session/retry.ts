@@ -173,18 +173,24 @@ function parseJSON(value: unknown) {
   })
 }
 
+const ENTERPRISE_MAX_RETRIES = 2
+const ENTERPRISE_MAX_WAIT_MS = 10_000
+
 export function policy(opts: {
+  enterprise: boolean
   provider: string
   parse: (error: unknown) => Err
   set: (input: { attempt: number; message: string; action?: Retryable["action"]; next: number }) => Effect.Effect<void>
 }) {
   return Schedule.fromStepWithMetadata(
     Effect.succeed((meta: Schedule.InputMetadata<unknown>) => {
+      if (opts.enterprise && meta.attempt > ENTERPRISE_MAX_RETRIES) return Cause.done(meta.attempt)
       const error = opts.parse(meta.input)
       const retry = retryable(error, opts.provider)
       if (!retry) return Cause.done(meta.attempt)
+      const wait = delay(meta.attempt, SessionV1.APIError.isInstance(error) ? error : undefined)
+      if (opts.enterprise && (wait < 0 || wait > ENTERPRISE_MAX_WAIT_MS)) return Cause.done(meta.attempt)
       return Effect.gen(function* () {
-        const wait = delay(meta.attempt, SessionV1.APIError.isInstance(error) ? error : undefined)
         const now = yield* Clock.currentTimeMillis
         yield* opts.set({
           attempt: meta.attempt,

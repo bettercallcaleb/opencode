@@ -1,3 +1,4 @@
+import { Flag } from "@opencode-ai/core/flag/flag"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { PermissionV1 } from "@opencode-ai/core/v1/permission"
 import { Image } from "@/image/image"
@@ -659,6 +660,7 @@ const layer = Layer.effect(
             ),
             Effect.retry(
               SessionRetry.policy({
+                enterprise: Flag.OPENCODE_ENTERPRISE_MODE,
                 provider: input.model.providerID,
                 parse,
                 set: (info) => {

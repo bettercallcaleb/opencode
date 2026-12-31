@@ -86,6 +86,38 @@ describe("session.retry.delay", () => {
     expect(SessionRetry.delay(1, error)).toBe(SessionRetry.RETRY_MAX_DELAY)
   })
 
+  for (const [enterprise, delay, attempts] of [
+    [true, "0", 2],
+    [false, "0", 3],
+    [true, "10000", 2],
+    [true, "10001", 0],
+    [true, "-1", 0],
+  ] as const) {
+    it.instance(`policy enterprise=${enterprise} retry-after-ms=${delay}`, () =>
+      Effect.gen(function* () {
+        const updates: number[] = []
+        const step = yield* Schedule.toStep(
+          SessionRetry.policy({
+            enterprise,
+            provider: "test",
+            parse: Schema.decodeUnknownSync(SessionV1.APIError.Schema),
+            set: (info) =>
+              Effect.sync(() => {
+                updates.push(info.attempt)
+              }),
+          }),
+        )
+        const error = apiError({ "retry-after-ms": delay })
+        for (let i = 0; i < 3; i++) {
+          const result = yield* Effect.exit(step(0, error))
+          expect(result._tag).toBe(i < attempts ? "Success" : "Failure")
+          if (result._tag === "Failure") break
+        }
+        expect(updates).toEqual([1, 2, 3].slice(0, attempts))
+      }),
+    )
+  }
+
   it.instance("policy updates retry status and increments attempts", () =>
     Effect.gen(function* () {
       const sessionID = SessionID.make("session-retry-test")
@@ -94,6 +126,7 @@ describe("session.retry.delay", () => {
 
       const step = yield* Schedule.toStepWithMetadata(
         SessionRetry.policy({
+          enterprise: false,
           provider: "test",
           parse: Schema.decodeUnknownSync(SessionV1.APIError.Schema),
           set: (info) =>
