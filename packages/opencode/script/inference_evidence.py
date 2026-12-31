@@ -99,10 +99,12 @@ def tool_trace(parts):
         if part.get("type") != "tool":
             continue
         state = part.get("state", {})
-        command = state.get("input", {}).get("command")
+        inputs = state.get("input")
+        command = inputs.get("command") if isinstance(inputs, dict) else None
+        info = shell_evidence([part])
         words = command.split() if isinstance(command, str) else []
         expected = COMMAND.split()
-        result.append(dict(missing=any(w not in words for w in expected),
+        result.append(dict(outcome=info["outcome"], workdir=info["workdir"], missing=any(w not in words for w in expected),
                            extra=any(w not in expected for w in words),
                            reordered=sorted(words) == sorted(expected) and words != expected,
                            bash=part.get("tool") == "bash", completed=state.get("status") == "completed",

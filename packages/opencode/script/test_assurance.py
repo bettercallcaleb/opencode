@@ -168,6 +168,26 @@ class Assurance(unittest.TestCase):
         self.assertEqual((result["attempted"], result["eligible"]), (2, 1))
         self.assertEqual(result["returned"]["compact"], 1)
 
+    def test_outcomes(self):
+        from network_evidence import DENIAL, INVALID, shell_evidence
+        for message, expected in [(DENIAL, "POLICY_DENIED"), (INVALID, "INPUT_INVALID"),
+                                  ("permission denied", "INCONCLUSIVE")]:
+            part = shell_part("nonce")
+            part["state"].update(status="error", error=message, metadata={})
+            part["state"]["input"]["workdir"] = "/private/example"
+            data = assess([stream(chunk + end)] * 2, [part], "nonce")
+            self.assertEqual(data["shell"]["outcome"], expected)
+            self.assertNotIn("/private", json.dumps(tool_trace([part])))
+            self.assertEqual(inference(data, 1)["status"], "INCONCLUSIVE" if expected == "INCONCLUSIVE" else "FAIL")
+        part = shell_part("nonce")
+        for code, expected in [(0, "SUCCESS"), (1, "PROCESS_FAILED"), (None, "INCONCLUSIVE")]:
+            part["state"]["metadata"]["exit"] = code
+            self.assertEqual(shell_evidence([part])["outcome"], expected)
+        part["state"]["output"] = "<shell_metadata>\nshell tool terminated command after exceeding timeout 100 ms. Retry.\n</shell_metadata>"
+        self.assertEqual(shell_evidence([part])["outcome"], "TIMEOUT")
+        part["state"]["metadata"]["exit"] = 0
+        self.assertEqual(shell_evidence([part])["outcome"], "SUCCESS")
+
     def test_shell(self):
         for changes, expected in [({"exit": 1}, "FAIL"), ({"truncated": True}, "FAIL"),
                                   ({"exit": None}, "INCONCLUSIVE"), ({"truncated": None}, "INCONCLUSIVE")]:

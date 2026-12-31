@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from assurance import inference, unique
+from network_evidence import WORKDIRS
 from assurance_build import digest, snapshot, verify
 
 MODES = ("full", "compact")
@@ -26,8 +27,12 @@ def evaluate(raw, mode):
         if not isinstance(tokens, list) or any(t is not None and (type(t) is not int or t <= 0) for t in tokens):
             return invalid
         keys = {"missing", "extra", "reordered", "bash", "completed", "error", "exact", "whitespace", "period"}
-        if not isinstance(trace, list) or any(not isinstance(t, dict) or set(t) != keys or
-                                             any(type(v) is not bool for v in t.values()) for t in trace):
+        outcomes = ("SUCCESS", "INPUT_INVALID", "POLICY_DENIED", "PROCESS_FAILED", "TIMEOUT", "INCONCLUSIVE")
+        if not isinstance(trace, list) or any(
+            not isinstance(t, dict) or set(t) != keys | {"outcome", "workdir"}
+            or t["outcome"] not in outcomes or t["workdir"] not in WORKDIRS
+            or any(type(t[k]) is not bool for k in keys) for t in trace
+        ):
             return invalid
         if len(trial["views"]) != 1:
             if "exit" in row:

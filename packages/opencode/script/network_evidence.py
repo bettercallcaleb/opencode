@@ -71,17 +71,57 @@ def ipv6_isolated(observation):
                 and observation["ipv6_unexpected"] == 0)
 
 
+DENIAL = "The user has specified a rule which prevents you from using this specific tool call."
+INVALID = "The bash tool was called with invalid arguments:"
+WORKDIRS = ("default", "project", "other", "invalid")
+SIGNALS = ("none", "unknown", "policy", "invalid", "timeout")
+
+
+def outcome(shell):
+    if shell["tools"] != 1:
+        return "INCONCLUSIVE"
+    code = shell["exit"]
+    if not shell["completed"]:
+        if code is None:
+            return {"policy": "POLICY_DENIED", "invalid": "INPUT_INVALID"}.get(shell["signal"], "INCONCLUSIVE")
+        return "INCONCLUSIVE"
+    if shell["signal"] == "timeout" and code is None:
+        return "TIMEOUT"
+    if shell["signal"] != "none" or type(code) is not int:
+        return "INCONCLUSIVE"
+    return "SUCCESS" if code == 0 else "PROCESS_FAILED"
+
+
 def shell_evidence(parts):
     tools = [p for p in parts if p.get("type") == "tool" or "tool" in p]
     state = tools[0].get("state", {}) if len(tools) == 1 and tools[0].get("tool") == "bash" else {}
-    metadata = state.get("metadata", {})
+    metadata = state.get("metadata") or {}
+    args = state.get("input")
+    args = args if isinstance(args, dict) else {}
+    cwd = args.get("workdir")
+    category = "default" if cwd is None else "project" if cwd in (".", "/tmp/project") else "other" if isinstance(cwd, str) else "invalid"
     exit_code = metadata.get("exit")
     truncated = metadata.get("truncated")
-    return dict(tools=len(tools), completed=state.get("status") == "completed",
-                command=state.get("input", {}).get("command") == COMMAND,
+    signal = "none"
+    if state.get("status") == "error":
+        error = str(state.get("error", ""))
+        signal = "unknown"
+        if error.startswith(DENIAL):
+            signal = "policy"
+        elif error.startswith((INVALID, "Invalid timeout value:")):
+            signal = "invalid"
+    elif "exit" in metadata and exit_code is None and re.search(
+        r"<shell_metadata>\nshell tool terminated command after exceeding timeout [0-9]+ ms\.[^\n]*\n</shell_metadata>\Z",
+        state.get("output") or "",
+    ):
+        signal = "timeout"
+    data = dict(tools=len(tools), completed=state.get("status") == "completed",
+                command=args.get("command") == COMMAND, workdir=category, signal=signal,
                 exit=exit_code if type(exit_code) is int else None,
                 truncated=truncated if type(truncated) is bool else None)
+    return dict(data, outcome=outcome(data))
 
 
 def successful(shell):
-    return shell == dict(tools=1, completed=True, command=True, exit=0, truncated=False)
+    return (outcome(shell) == "SUCCESS" and shell["command"] and shell["truncated"] is False
+            and shell["workdir"] in ("default", "project"))

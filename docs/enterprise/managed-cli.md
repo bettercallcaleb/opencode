@@ -87,3 +87,9 @@ Diagnostics request streaming usage. Each prompt_tokens entry counts the server-
     python3 -B script/compare_inference.py "$BINARY_PATH" /tmp/opencode-matched-001 10 --matched
 
 Each pair alternates the order of full output and neutral text padded with repeated river words before trailing whitespace. The local tokenizer calibrates the tool content. Both server-reported prompt counts must match across the pair. Missing usage, incomplete observations and mismatches are excluded. This controls prompt length in tokens, while padding, character count and content differ. The diagnostic never changes the formal acceptance path.
+
+### Bash outcome attribution
+
+The report distinguishes the observed execution outcome from fixture eligibility. SUCCESS requires a completed tool event with exit zero. PROCESS_FAILED requires a nonzero exit. TIMEOUT uses the CLI timeout trailer with an explicit null exit. POLICY_DENIED and INPUT_INVALID require recognized tool error prefixes. Unknown errors or ambiguous process evidence yield INCONCLUSIVE. These are CLI observations, not independent OS process attestations.
+
+A denied call does not satisfy the positive shell fixture. The network observation remains untested. A successful command still needs the exact expected command, default or fixture project directory, untruncated output, marker and network evidence. Diagnostic traces retain per-event outcomes and directory categories, never raw paths or error messages. Repeated calls are classified separately and cannot satisfy the single-call requirement.

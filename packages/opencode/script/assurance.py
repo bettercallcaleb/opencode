@@ -1,4 +1,4 @@
-from network_evidence import ipv6_isolated, isolated, successful
+from network_evidence import WORKDIRS, SIGNALS, outcome, ipv6_isolated, isolated, successful
 from assurance_build import digest, verify
 import json
 from pathlib import Path
@@ -57,11 +57,13 @@ def inference(data, code):
     if any(checks[k] != v for k, v in observed.items()):
         return dict(status=FAIL, reason="request evidence contradicts checks")
     shell, net = data["shell"], data["network"]
-    if not isinstance(shell, dict) or set(shell) != {"tools", "completed", "command", "exit", "truncated"}:
+    if not isinstance(shell, dict) or set(shell) != {"tools", "completed", "command", "exit", "truncated", "workdir", "signal", "outcome"}:
         return invalid
     if type(shell["tools"]) is not int or shell["tools"] < 0 or any(type(shell[k]) is not bool for k in ("completed", "command")):
         return invalid
     if type(shell["exit"]) not in (int, type(None)) or type(shell["truncated"]) not in (bool, type(None)):
+        return invalid
+    if shell["signal"] not in SIGNALS or shell["workdir"] not in WORKDIRS or shell["outcome"] != outcome(shell):
         return invalid
     if net is not None:
         counts = {"interfaces", "ipv4_routes", "ipv6_addresses", "ipv6_local", "ipv6_reject", "ipv6_unexpected"}
@@ -73,8 +75,6 @@ def inference(data, code):
         return invalid
     if checks["one_shell"] != successful(shell) or checks["loopback_no_ipv4_routes"] != isolated(net):
         return invalid
-    if shell["completed"] and shell["command"] and (shell["exit"] is None or shell["truncated"] is None):
-        return dict(status=UNKNOWN, reason="missing shell metadata")
     if successful(shell) and net is None:
         return dict(status=UNKNOWN, reason="unreadable network output")
     size = data["answer_chars"]
@@ -84,10 +84,17 @@ def inference(data, code):
         return invalid
     if not checks["one_shell"] and any(checks[k] for k in ("shell_marker", "loopback_no_ipv4_routes", "final_step")):
         return invalid
+    if all(checks[k] for k in TRANSPORT) and shell["tools"] == 1 and (shell["outcome"] == UNKNOWN or
+                                (shell["outcome"] == "SUCCESS" and shell["truncated"] is None)):
+        return dict(status=UNKNOWN, reason="incomplete shell evidence", evidence=data, exit=code)
     failed = [k for k, v in checks.items() if not v]
     if not failed and code != 0:
         return dict(status=UNKNOWN, reason="runner error")
-    return dict(status=FAIL if failed else PASS, reason=", ".join(failed), evidence=data, exit=code)
+    reason = ", ".join(failed)
+    if not checks["one_shell"]:
+        independent = [k for k in failed if k in TRANSPORT or k == "two_requests"]
+        reason = ", ".join(independent + ["shell fixture unmet (" + shell["outcome"] + ")"])
+    return dict(status=FAIL if failed else PASS, reason=reason, evidence=data, exit=code)
 
 
 def sha256(value):
@@ -135,6 +142,7 @@ def summarize(rows):
     transport = aggregate([check(name) for name in TRANSPORT])
     ready = transport == PASS and checks.get("shell_marker") and checks.get("final_step")
     return {
+        "Shell execution": data.get("shell", {}).get("outcome", SKIP),
         "Local security fixtures": aggregate(controls + shell),
         "IPv6 loopback only": check("ipv6_loopback_only") if checks.get("one_shell") else SKIP,
         "Inference transport": transport,
