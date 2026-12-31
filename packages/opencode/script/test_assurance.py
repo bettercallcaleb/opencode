@@ -8,7 +8,8 @@ import unittest
 
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
-from inference_evidence import assess, relay_stream
+from inference_evidence import assess, diagnostic_view, relay_stream
+from compare_inference import evaluate, summary
 from network_evidence import ipv6_isolated, isolated, network
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
@@ -81,6 +82,31 @@ class Assurance(unittest.TestCase):
         part["state"]["output"] = "\n".join(part["state"]["output"].splitlines()[:5])
         data = assess([stream(chunk + end)] * 2, [part], "nonce")
         self.assertEqual(inference(data, 1)["status"], "INCONCLUSIVE")
+
+    def test_diagnostic_view(self):
+        content = shell_part("nonce")["state"]["output"]
+        messages = [dict(role="user", content="prompt"), dict(role="tool", content=content)]
+        self.assertEqual(diagnostic_view(messages, "full")["visible"], len(content))
+        self.assertEqual(messages[-1]["content"], content)
+        self.assertEqual(diagnostic_view(messages, "compact")["visible"], 5)
+        self.assertEqual(messages, [dict(role="user", content="prompt"), dict(role="tool", content="nonce")])
+        self.assertIsNone(diagnostic_view(messages, "compact"))
+        broken = [dict(role="tool", content=content + " invalid")]
+        self.assertIsNone(diagnostic_view(broken, "compact"))
+        self.assertEqual(broken[0]["content"], content + " invalid")
+
+    def test_diagnostic_pairs(self):
+        trial = dict(diagnostic="compact", views=[dict(original=972, visible=16)], result=self.evidence())
+        self.assertEqual(inference(trial, 0)["status"], "INCONCLUSIVE")
+        compact = evaluate(json.dumps(trial), "compact")
+        self.assertTrue(compact["eligible"])
+        trial["views"] = []
+        missing = evaluate(json.dumps(trial), "compact")
+        self.assertFalse(missing["eligible"])
+        full = dict(eligible=True, returned=False, exact=False)
+        result = summary([dict(full=full, compact=compact), dict(full=missing, compact=compact)])
+        self.assertEqual((result["attempted"], result["eligible"]), (2, 1))
+        self.assertEqual(result["returned"]["compact"], 1)
 
     def test_shell(self):
         for changes, expected in [({"exit": 1}, "FAIL"), ({"truncated": True}, "FAIL"),

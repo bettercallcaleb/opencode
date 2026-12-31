@@ -1,0 +1,89 @@
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+
+from assurance import inference, unique
+from assurance_build import digest, snapshot, verify
+
+MODES = ("full", "compact")
+
+
+def evaluate(raw, mode):
+    invalid = dict(eligible=False, reason="incomplete diagnostic evidence")
+    try:
+        trial = json.loads(raw, object_pairs_hook=unique)
+        if trial["diagnostic"] != mode:
+            return invalid
+        result = trial["result"]
+        row = inference(result, 0)
+        if len(trial["views"]) != 1:
+            if "exit" in row:
+                return dict(eligible=False, reason="no unique tool view", tools=result["shell"]["tools"],
+                            requests=len(result["requests"]), failed=[k for k, v in result["checks"].items() if not v])
+            return invalid
+        view = trial["views"][0]
+        original, visible = view["original"], view["visible"]
+        if type(original) is not int or type(visible) is not int or original <= 16:
+            return invalid
+        if visible != (16 if mode == "compact" else original):
+            return invalid
+        if "exit" not in row:
+            return invalid
+        failed = [k for k, v in result["checks"].items() if not v and k != "answer_marker"]
+        return dict(eligible=not failed, failed=failed, original=original, visible=visible,
+                    returned=result["checks"]["answer_marker"], exact=result["exact_format"],
+                    chars=result["answer_chars"], answer_sha256=result["answer_sha256"],
+                    network=result["network"])
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return invalid
+
+
+def summary(pairs):
+    valid = [pair for pair in pairs if all(pair[m]["eligible"] for m in MODES)]
+    counts = {}
+    for field in ("returned", "exact"):
+        outcomes = dict(both=0, full=0, compact=0, neither=0)
+        for pair in valid:
+            hits = [m for m in MODES if pair[m][field]]
+            outcomes[hits[0] if len(hits) == 1 else "both" if hits else "neither"] += 1
+        counts[field] = outcomes
+    return dict(attempted=len(pairs), eligible=len(valid), **counts)
+
+
+def main(binary, folder, count):
+    if count < 2 or count % 2:
+        sys.exit("Use an even number of pairs")
+    start = snapshot()
+    checksum = digest(binary)
+    record = verify(binary, start["git"], "", start["bun"], checksum)
+    if record["status"] != "PASS":
+        sys.exit("Current recorded build required")
+    folder.mkdir(parents=True, exist_ok=False)
+    pairs = []
+    for index in range(count):
+        token = secrets.token_hex(8)
+        order = MODES if index % 2 == 0 else MODES[::-1]
+        pair = dict(order=order)
+        for mode in order:
+            try:
+                proc = subprocess.run([sys.executable, "-B", "script/verify-local-inference.py", binary, mode],
+                                      input=token + "\n", text=True, capture_output=True, timeout=240)
+                pair[mode] = evaluate(proc.stdout, mode) if proc.returncode in (0, 2) else dict(eligible=False, exit=proc.returncode)
+            except (OSError, subprocess.TimeoutExpired):
+                pair[mode] = dict(eligible=False, reason="runner unavailable or timed out")
+        pairs.append(pair)
+        (folder / f"pair-{index+1}.json").write_text(json.dumps(pair, indent=2) + "\n")
+    if snapshot() != start or verify(binary, start["git"], "", start["bun"], digest(binary)) != record:
+        sys.exit("Build evidence changed")
+    report = dict(diagnostic=True, build=start, binary_sha256=checksum, record_sha256=record["record_sha256"],
+                  summary=summary(pairs), pairs=pairs)
+    (folder / "diagnostic.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report["summary"]))
+    return 0 if report["summary"]["eligible"] == count else 2
+
+
+if __name__ == "__main__":
+    main_binary, output, pairs = sys.argv[1:]
+    sys.exit(main(Path(main_binary).resolve(), Path(output), int(pairs)))

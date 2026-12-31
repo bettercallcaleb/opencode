@@ -1,4 +1,5 @@
-from inference_evidence import assess, relay_stream
+from inference_evidence import assess, diagnostic_view, relay_stream
+import re
 import http.client
 import http.server
 import json
@@ -39,6 +40,10 @@ async def main():
 asyncio.run(main())
 """
 records = []
+mode = sys.argv[2] if len(sys.argv) == 3 else None
+if mode not in (None, "full", "compact") or len(sys.argv) > 3:
+    sys.exit("Invalid diagnostic mode")
+views = []
 
 
 class Gateway(http.server.BaseHTTPRequestHandler):
@@ -55,6 +60,11 @@ class Gateway(http.server.BaseHTTPRequestHandler):
         data = json.loads(body)
         if data.get("model") != "qwen3-4b" or data.get("stream") is not True:
             return self.send_error(403)
+        if mode and len(records) == 2:
+            view = diagnostic_view(data["messages"], mode)
+            if view:
+                views.append(view)
+                body = json.dumps(data).encode()
         conn = http.client.HTTPConnection("127.0.0.1", 9999, timeout=60)
         try:
             conn.request("POST", self.path, body, {"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -89,7 +99,9 @@ with tempfile.TemporaryDirectory() as root:
                 time.sleep(.1)
             else:
                 sys.exit("Relay did not start")
-            marker = secrets.token_hex(8)
+            marker = sys.stdin.readline().strip() if mode else secrets.token_hex(8)
+            if not re.fullmatch("[0-9a-f]{16}", marker):
+                sys.exit("Invalid trial marker")
             cmd = """set -eu
 mkdir /tmp/home /tmp/project
 cd /tmp/project
@@ -110,6 +122,9 @@ timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with 
             parts = [event.get("part", {}) if event.get("type") != "error" else {"type": "error"} for event in map(json.loads, result.splitlines())]
             server.shutdown()
             evidence = assess(records, parts, marker)
+            if mode:
+                print(json.dumps(dict(diagnostic=mode, views=views, result=evidence)))
+                sys.exit(0 if views else 2)
             print(json.dumps(evidence))
             if not all(evidence["checks"].values()):
                 sys.exit(1)

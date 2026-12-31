@@ -59,3 +59,17 @@ def assess(records, parts, marker):
     }
     return dict(shell=execution, network=observation, checks=checks, requests=records, exact_format=answer == marker,
                 text_parts=len(texts), answer_chars=len(answer), answer_sha256=hashlib.sha256(answer.encode()).hexdigest())
+
+
+def diagnostic_view(messages, mode):
+    outputs = [m for m in messages if m.get("role") == "tool"]
+    if len(outputs) != 1 or not isinstance(outputs[0].get("content"), str):
+        return None
+    content = outputs[0]["content"]
+    first, separator, rest = content.partition("\n")
+    observation = network(rest.splitlines())
+    if not separator or not isolated(observation) or not ipv6_isolated(observation):
+        return None
+    if mode == "compact":
+        outputs[0]["content"] = first
+    return dict(original=len(content), visible=len(outputs[0]["content"]))
