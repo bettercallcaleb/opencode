@@ -7,7 +7,10 @@ export function truthy(key: string) {
 
 const copy = process.env["OPENCODE_EXPERIMENTAL_DISABLE_COPY_ON_SELECT"]
 const fff = process.env["OPENCODE_DISABLE_FFF"]
-const enterprise = truthy("OPENCODE_ENTERPRISE_MODE")
+declare const OPENCODE_MANAGED_ENDPOINT: string
+const pinned = typeof OPENCODE_MANAGED_ENDPOINT === "string" ? OPENCODE_MANAGED_ENDPOINT : ""
+export const managedBuild = pinned !== ""
+const enterprise = managedBuild || truthy("OPENCODE_ENTERPRISE_MODE")
 
 function enabledByExperimental(key: string) {
   return process.env[key] === undefined ? truthy("OPENCODE_EXPERIMENTAL") : truthy(key)
@@ -23,7 +26,7 @@ export const Flag = {
   OPENCODE_CONFIG_CONTENT: process.env["OPENCODE_CONFIG_CONTENT"],
   OPENCODE_ENTERPRISE_MODE: enterprise,
   get OPENCODE_ENTERPRISE_VLLM_BASE_URL() {
-    return process.env["OPENCODE_ENTERPRISE_VLLM_BASE_URL"]
+    return pinned || process.env["OPENCODE_ENTERPRISE_VLLM_BASE_URL"]
   },
   OPENCODE_DISABLE_AUTOUPDATE: enterprise || truthy("OPENCODE_DISABLE_AUTOUPDATE"),
   OPENCODE_ALWAYS_NOTIFY_UPDATE: truthy("OPENCODE_ALWAYS_NOTIFY_UPDATE"),

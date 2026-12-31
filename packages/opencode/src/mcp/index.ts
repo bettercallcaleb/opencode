@@ -34,7 +34,7 @@ import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { McpCatalog } from "./catalog"
 import { McpEvent } from "@opencode-ai/schema/mcp-event"
 import { McpBrowser } from "./browser"
-import { Flag } from "@opencode-ai/core/flag/flag"
+import { Flag, managedBuild } from "@opencode-ai/core/flag/flag"
 import { admitEnterpriseMcpHttpServer, diagnoseEnterpriseMcp } from "./enterprise-policy"
 import {
   closeEnterpriseMcpConnections,
@@ -536,6 +536,10 @@ const layer = Layer.effect(
           enterpriseConnections: {},
           enterpriseAttempts: {},
           enterpriseCatalogs: {},
+        }
+        if (managedBuild) {
+          for (const key of Object.keys(config)) s.status[key] = { status: "disabled" }
+          return s
         }
         if (Flag.OPENCODE_ENTERPRISE_MODE) {
           yield* Effect.addFinalizer(() => {
