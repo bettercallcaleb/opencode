@@ -31,3 +31,15 @@ From packages/opencode run `script/verify-isolated.sh "$BINARY_PATH"` with the l
 The mock inference server uses Docker network mode none. The CLI shares that network namespace and runs as a non-root user with a read-only root filesystem, temporary workspace, dropped capabilities and no host mounts except the read-only test executable. A synthetic streaming reply requests the real shell tool. The test project permits inspection of /proc/net and /proc/self/ns. The server checks the returned loopback-only interface list, empty IPv4 route table and matching network namespace before sending its final reply. The test requires exactly two successful inference requests.
 
 This verifies one local-only deployment topology. The container runtime supplies isolation. Running the executable directly does not enforce this policy. Processes sharing loopback can reach each other's listeners. A remote inference gateway requires its own deployment controls and acceptance tests.
+
+## Real local model acceptance test
+
+Use the loopback test build and the two locally cached Linux images from the isolated shell test. Start a trusted llama.cpp server on host loopback port 9999 with model alias qwen3-4b, a 16384 token context, tool calling enabled and a single key in ~/.config/opencode-assurance/api.key (mode 0600). Run from packages/opencode:
+
+```sh
+python3 script/verify-local-inference.py "$BINARY_PATH"
+```
+
+A temporary host gateway accepts only streaming chat requests for the fixture model. It supplies the key on the host. Only the relay container mounts the temporary Unix socket directory. The managed CLI shares the relay's network namespace with no external interface. The CLI receives a dummy key and a disposable project allowing one shell command to read a random value and local network state.
+
+The test requires two successful streams, a completed shell call, the random value in the final answer, only loopback and no IPv4 routes. Exact text formatting is reported separately. This test uses synthetic data. Other processes in that namespace could also address the relay. The test does not verify remote vLLM, per-process authorization or production deployment.
