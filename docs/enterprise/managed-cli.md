@@ -46,13 +46,16 @@ The test requires two successful streams, a completed shell call, the random val
 
 ## Enterprise Assurance Suite V1
 
-From a clean packages/opencode checkout, build the trusted loopback executable above. Use Python 3.11+ and a new report directory outside the checkout.
+From packages/opencode on Linux x64, use a clean trusted checkout, Python 3.11+ and a new report directory outside the checkout. The suite requires its own recorded loopback build.
 
     python3 -B script/test_assurance.py
+    BINARY_PATH=$(python3 -B script/assurance_build.py) || exit 2
     python3 -B script/assurance.py "$BINARY_PATH" /tmp/opencode-report-001
 
 The JSON and Markdown reports cover managed model admission and MCP, the isolated shell fixture and real local inference. Each stream needs an OpenAI-compatible delta and a complete terminal [DONE] event. The final answer must contain the nonce. Exact formatting after trimming is advisory. Only answer length and digest are retained.
 
-Exit 0 means all required fixtures passed, 1 indicates an observed failure and 2 indicates insufficient evidence. NOT TESTED blocks a pass. Invocation and report I/O errors can also exit nonzero. Check the report before interpreting the exit code. The checkout SHA and binary digest identify inputs independently. They do not attest build provenance or production isolation.
+Exit 0 means all required fixtures passed, 1 indicates an observed failure and 2 indicates insufficient evidence. NOT TESTED blocks a pass. Invocation and report I/O errors can also exit nonzero. Check the report before interpreting the exit code. The builder checks the checkout before and after the smoke-tested build. Keep the adjacent .build.json file with the executable. Before running any fixture the suite compares its profile, Git HEAD, Bun version and executable SHA-256. Missing records are inconclusive. Mismatches fail. It repeats the check at the end and records the build record digest.
+
+This unsigned local record helps detect accidental reuse. It assumes trusted scripts, build host and dependencies. It cannot authenticate the builder, detect every transient substitution, certify ignored inputs or establish production isolation.
 
 The scope table separates local security fixtures, HTTP and SSE completion, request count, final step and model correctness. Only text from the last CLI step after the shell is scored. The step must end with stop and the CLI must emit no error event. Earlier text cannot supply the answer. Missing shell evidence makes the local security summary inconclusive. A missing valid model trial leaves answer scoring and formatting NOT TESTED. The overall required result still includes the model returning the random value.

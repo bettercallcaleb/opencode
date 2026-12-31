@@ -1,4 +1,4 @@
-import hashlib
+from assurance_build import digest, verify
 import json
 from pathlib import Path
 import platform
@@ -98,14 +98,13 @@ def report(data, folder):
 
 def main(binary, folder):
     sha = capture("git", "rev-parse", "HEAD")
-    status = capture("git", "status", "--porcelain")
+    status = capture("git", "status", "--porcelain", "--untracked-files=all")
     env = dict(python=platform.python_version(), kernel=platform.release(), bun=capture("bun", "--version"),
                docker=capture("docker", "info", "--format", "{{.ServerVersion}}"))
     rows = {name: dict(status=SKIP) for name in ("managed admission and MCP", "isolated shell", "local inference")}
-    digest = None
-    if binary.is_file():
-        with binary.open("rb") as f:
-            digest = hashlib.file_digest(f, "sha256").hexdigest()
+    checksum = digest(binary)
+    rows["build record"] = verify(binary, sha, status, env["bun"], checksum)
+    if rows["build record"]["status"] == PASS:
         rows["managed admission and MCP"] = run(["bun", "script/verify-managed.ts", binary])
         if env["docker"]:
             rows["isolated shell"] = run(["bash", "script/verify-isolated.sh", binary])
@@ -113,12 +112,17 @@ def main(binary, folder):
         else:
             for name in ("isolated shell", "local inference"):
                 rows[name] = dict(status=UNKNOWN, reason="Docker unavailable")
-    ok = sha and status == "" and digest and all(env.values())
+        after = verify(binary, capture("git", "rev-parse", "HEAD"),
+                       capture("git", "status", "--porcelain", "--untracked-files=all"),
+                       capture("bun", "--version"), digest(binary))
+        if after != rows["build record"]:
+            rows["build record"] = dict(status=FAIL, reason="build evidence changed during verification")
+    ok = sha and status == "" and checksum and all(env.values())
     rows["metadata"] = dict(status=PASS if ok else UNKNOWN, reason="" if ok else "missing metadata, binary or clean checkout")
     exact = rows["local inference"].get("evidence", {}).get("exact_format")
     if summarize(rows)["Model returned value"] == SKIP:
         exact = None
-    return report(dict(git=sha, dirty=None if status is None else bool(status), binary_sha256=digest,
+    return report(dict(git=sha, dirty=None if status is None else bool(status), binary_sha256=checksum,
                        environment=env, required=rows, format=SKIP if exact is None else PASS if exact else FAIL), folder)
 
 

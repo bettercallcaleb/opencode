@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+from assurance_build import digest, receipt, verify
 from assurance import report, run, summarize
 from inference_evidence import assess, relay_stream
 
@@ -23,6 +24,27 @@ def stream(body, status=200):
 
 
 class Assurance(unittest.TestCase):
+    def test_build_record(self):
+        with tempfile.TemporaryDirectory() as root:
+            binary = Path(root) / "fixture"
+            binary.write_bytes(b"original")
+
+            def check(sha="abc", status="", bun="1"):
+                return verify(binary, sha, status, bun, digest(binary))["status"]
+
+            self.assertEqual(check(), "INCONCLUSIVE")
+            for invalid in ["{", "{}", "null"]:
+                receipt(binary).write_text(invalid)
+                self.assertEqual(check(), "INCONCLUSIVE")
+            info = dict(profile="managed-loopback-v1", git="abc", bun="1", binary_sha256=digest(binary))
+            receipt(binary).write_text(json.dumps(info))
+            self.assertEqual(check(), "PASS")
+            self.assertEqual(check(status="dirty"), "INCONCLUSIVE")
+            self.assertEqual(check(sha="def"), "FAIL")
+            self.assertEqual(check(bun="2"), "FAIL")
+            binary.write_bytes(b"replacement")
+            self.assertEqual(check(), "FAIL")
+
     def test_stream(self):
         self.assertTrue(stream(chunk + end)["done"])
         for body in [chunk, chunk + end[:-1], end, chunk + end + end, chunk + b'data: {"error":1}\n\n' + end]:
