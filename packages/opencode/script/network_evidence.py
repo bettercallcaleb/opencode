@@ -1,4 +1,8 @@
-COMMAND = "cat sample.txt /proc/net/dev /proc/net/route"
+import re
+
+LOCAL_ROUTE = 0x80000000 | 0x00200000 | 0x0001
+REJECT_ROUTE = 0x00200000 | 0x0200
+COMMAND = "cat sample.txt /proc/net/dev /proc/net/route /proc/net/if_inet6 /proc/net/ipv6_route"
 HEADERS = (
     "Inter-| Receive | Transmit",
     "face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed",
@@ -20,14 +24,51 @@ def network(lines):
         if not all(v.isascii() and v.isdecimal() and len(v) <= 20 and int(v) < 2**64 for v in fields):
             return None
         names.add(name)
-    routes = rows[split + 1:]
-    if not names or any(len(row.split()) != 11 for row in routes):
+    tail = [row.split() for row in rows[split + 1:]]
+    ipv4 = 0
+    while ipv4 < len(tail) and len(tail[ipv4]) == 11:
+        ipv4 += 1
+    addresses = local = rejected = unexpected = route_count = 0
+    for fields in tail[ipv4:]:
+        if len(fields) == 6 and not route_count:
+            addr, index, prefix, scope, flags, device = fields
+            if not re.fullmatch("[0-9a-f]{32}", addr) or not re.fullmatch("[0-9a-f]{2,8}", index):
+                return None
+            if not all(re.fullmatch("[0-9a-f]{2}", field) for field in (prefix, scope, flags)):
+                return None
+            addresses += 1
+            if int(addr, 16) != 1 or prefix != "80" or scope != "10" or device != "lo":
+                unexpected += 1
+            continue
+        if len(fields) != 10:
+            return None
+        route_count += 1
+        widths = (32, 2, 32, 2, 32, 8, 8, 8, 8)
+        if any(len(v) != w or not re.fullmatch("[0-9a-f]+", v) for v, w in zip(fields, widths)):
+            return None
+        dst, prefix, src, bits, gateway, metric, refs, uses, flags = [int(v, 16) for v in fields[:-1]]
+        if src or bits or gateway or fields[-1] != "lo":
+            unexpected += 1
+        elif (dst, prefix, flags) == (1, 128, LOCAL_ROUTE):
+            local += 1
+        elif (dst, prefix, flags) == (0, 0, REJECT_ROUTE) and metric == 0xffffffff:
+            rejected += 1
+        else:
+            unexpected += 1
+    if not addresses or not route_count:
         return None
-    return dict(interfaces=len(names), loopback="lo" in names, ipv4_routes=len(routes))
+    return dict(interfaces=len(names), loopback="lo" in names, ipv4_routes=ipv4,
+                ipv6_addresses=addresses, ipv6_local=local, ipv6_reject=rejected, ipv6_unexpected=unexpected)
 
 
 def isolated(observation):
-    return observation == dict(interfaces=1, loopback=True, ipv4_routes=0)
+    return bool(observation and observation["interfaces"] == 1 and observation["loopback"]
+                and observation["ipv4_routes"] == 0)
+
+
+def ipv6_isolated(observation):
+    return bool(observation and observation["ipv6_addresses"] == 1 and observation["ipv6_local"] == 1
+                and observation["ipv6_unexpected"] == 0)
 
 
 def shell_evidence(parts):

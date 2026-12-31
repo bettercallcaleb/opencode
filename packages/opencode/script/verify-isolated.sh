@@ -17,7 +17,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         outputs = [m["content"] for m in data["messages"] if m["role"] == "tool"]
         if not outputs:
             name = next(t for t in tools if t in ("bash", "shell"))
-            command = "cat /proc/net/dev /proc/net/route; readlink /proc/self/ns/net"
+            command = "cat /proc/net/dev /proc/net/route /proc/net/if_inet6 /proc/net/ipv6_route; readlink /proc/self/ns/net"
             args = json.dumps(dict(command=command,description="Inspect local network namespace"))
             delta = dict(role="assistant",tool_calls=[dict(index=0,id="call_fixture",type="function",function=dict(name=name,arguments=args))])
             reason = "tool_calls"
@@ -27,7 +27,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             assert len(outputs) == 1 and isinstance(out, str)
             lines = out.strip().splitlines()
             assert lines and lines[-1] == os.readlink("/proc/self/ns/net")
-            assert isolated(network(lines[:-1]))
+            observation = network(lines[:-1])
+            if observation is None:
+                print("network evidence unavailable")
+                self.send_error(503)
+                return
+            assert isolated(observation) and ipv6_isolated(observation)
             delta = dict(role="assistant",content="ISOLATED_OK")
             reason = "stop"
             print("verified child")

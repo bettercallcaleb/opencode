@@ -1,4 +1,4 @@
-from network_evidence import isolated, network, shell_evidence, successful
+from network_evidence import ipv6_isolated, isolated, network, shell_evidence, successful
 import hashlib
 import json
 
@@ -53,6 +53,7 @@ def assess(records, parts, marker):
         "one_shell": shell,
         "shell_marker": bool(lines) and lines[0] == marker,
         "loopback_no_ipv4_routes": isolated(observation),
+        "ipv6_loopback_only": ipv6_isolated(observation),
         "final_step": stopped and after_shell and not any(p.get("type") == "error" for p in parts),
         "answer_marker": marker in answer,
     }

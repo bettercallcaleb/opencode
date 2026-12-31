@@ -95,9 +95,9 @@ mkdir /tmp/home /tmp/project
 cd /tmp/project
 echo MARKER >sample.txt
 cat >opencode.json <<'JSON'
-{"provider":{"vllm":{"npm":"@ai-sdk/openai-compatible","name":"Internal","options":{"baseURL":"http://127.0.0.1:9999/v1","apiKey":"fixture"},"models":{"qwen3-4b":{"name":"Qwen3 4B","limit":{"context":16384,"output":1024}}}}},"model":"vllm/qwen3-4b","agent":{"title":{"disable":true}},"permission":{"*":"deny","bash":{"*":"deny","cat sample.txt /proc/net/dev /proc/net/route":"allow"},"external_directory":{"/proc/net/*":"allow"}}}
+{"provider":{"vllm":{"npm":"@ai-sdk/openai-compatible","name":"Internal","options":{"baseURL":"http://127.0.0.1:9999/v1","apiKey":"fixture"},"models":{"qwen3-4b":{"name":"Qwen3 4B","limit":{"context":16384,"output":1024}}}}},"model":"vllm/qwen3-4b","agent":{"title":{"disable":true}},"permission":{"*":"deny","bash":{"*":"deny","cat sample.txt /proc/net/dev /proc/net/route /proc/net/if_inet6 /proc/net/ipv6_route":"allow"},"external_directory":{"/proc/net/*":"allow"}}}
 JSON
-timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with the exact command: cat sample.txt /proc/net/dev /proc/net/route . Do not include the period in the command. Reply with only the first line of the output.' </dev/null
+timeout -k 2 80 /opt/cli run --format json -m vllm/qwen3-4b 'Use bash once with the exact command: cat sample.txt /proc/net/dev /proc/net/route /proc/net/if_inet6 /proc/net/ipv6_route . Do not include the period in the command. Reply with only the first line of the output.' </dev/null
 """
             try:
                 result = docker("run", "--rm", "-i", *flags, "--user=65534:65534", "--network=container:" + sidecar,

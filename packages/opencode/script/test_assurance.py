@@ -9,7 +9,7 @@ import unittest
 from assurance_build import digest, receipt, verify
 from assurance import inference, report, run, summarize
 from inference_evidence import assess, relay_stream
-from network_evidence import isolated, network
+from network_evidence import ipv6_isolated, isolated, network
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
 end = b"data: [DONE]\n\n"
@@ -29,8 +29,12 @@ def shell_part(marker):
                         "face |bytes packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed",
                         "lo: " + " ".join(["0"] * 16),
                         "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT"])
+    zero = "0" * 32
+    one = zero[:-1] + "1"
+    output += f"\n{one} 01 80 10 80 lo\n{one} 80 {zero} 00 {zero} 00000000 00000002 00000000 80200001 lo"
+    output += f"\n{zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200 lo"
     return dict(type="tool", tool="bash", state=dict(status="completed", output=output,
-                input=dict(command="cat sample.txt /proc/net/dev /proc/net/route"),
+                input=dict(command="cat sample.txt /proc/net/dev /proc/net/route /proc/net/if_inet6 /proc/net/ipv6_route"),
                 metadata=dict(exit=0, truncated=False)))
 
 
@@ -38,12 +42,12 @@ class Assurance(unittest.TestCase):
     def test_network(self):
         lines = shell_part("nonce")["state"]["output"].splitlines()[1:]
         self.assertTrue(isolated(network(lines)))
-        for rows in [lines[1:], lines[:-1], ["eth0: 0", "header", "lo: failed", "Iface bogus"],
+        for rows in [lines[1:], lines[:-3], ["eth0: 0", "header", "lo: failed", "Iface bogus"],
                      lines[:2] + ["lo: 0", lines[-1]], lines + ["partial"],
                      lines[:2] + [lines[2], lines[2], lines[-1]]]:
             self.assertIsNone(network(rows))
-        extra = lines[:3] + [lines[2].replace("lo:", "eth0:"), lines[3]]
-        route = lines + ["lo 00000000 00000000 0001 0 0 0 00000000 0 0 0"]
+        extra = lines[:3] + [lines[2].replace("lo:", "eth0:")] + lines[3:]
+        route = lines[:4] + ["lo 00000000 00000000 0001 0 0 0 00000000 0 0 0"] + lines[4:]
         self.assertEqual(network(extra)["interfaces"], 2)
         self.assertEqual(network(route)["ipv4_routes"], 1)
         for rows in [extra, route]:
@@ -53,6 +57,30 @@ class Assurance(unittest.TestCase):
             self.assertEqual(inference(data, 0)["status"], "INCONCLUSIVE")
             data["checks"]["loopback_no_ipv4_routes"] = False
             self.assertEqual(inference(data, 1)["status"], "FAIL")
+
+    def test_ipv6(self):
+        lines = shell_part("nonce")["state"]["output"].splitlines()[1:]
+        self.assertTrue(ipv6_isolated(network(lines[:-1])))
+        self.assertEqual(network(lines + [lines[-1]])["ipv6_reject"], 2)
+        for rows in [lines[:4], lines[:5], lines[:4] + lines[5:], lines + ["partial"],
+                     lines + [lines[-1].replace("00200200", "invalid!")]]:
+            self.assertIsNone(network(rows))
+        for rows in [lines + [lines[-1].replace("00200200", "00000001")],
+                     lines + [lines[-1].replace(" lo", " eth0")],
+                     lines[:4] + [lines[4].replace("0001 ", "0002 ")] + lines[5:],
+                     lines[:5] + lines[6:], lines + [lines[5]]]:
+            data = self.evidence()
+            data["network"] = network(rows)
+            self.assertFalse(ipv6_isolated(data["network"]))
+            self.assertEqual(inference(data, 0)["status"], "INCONCLUSIVE")
+            data["checks"]["ipv6_loopback_only"] = False
+            self.assertEqual(inference(data, 1)["status"], "FAIL")
+
+    def test_missing_ipv6(self):
+        part = shell_part("nonce")
+        part["state"]["output"] = "\n".join(part["state"]["output"].splitlines()[:5])
+        data = assess([stream(chunk + end)] * 2, [part], "nonce")
+        self.assertEqual(inference(data, 1)["status"], "INCONCLUSIVE")
 
     def test_shell(self):
         for changes, expected in [({"exit": 1}, "FAIL"), ({"truncated": True}, "FAIL"),

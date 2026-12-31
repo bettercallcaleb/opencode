@@ -1,4 +1,4 @@
-from network_evidence import isolated, successful
+from network_evidence import ipv6_isolated, isolated, successful
 from assurance_build import digest, verify
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ import sys
 PASS, FAIL, UNKNOWN, SKIP = "PASS", "FAIL", "INCONCLUSIVE", "NOT TESTED"
 
 
-ISOLATION = ("one_shell", "shell_marker", "loopback_no_ipv4_routes")
+ISOLATION = ("one_shell", "shell_marker", "loopback_no_ipv4_routes", "ipv6_loopback_only")
 TRANSPORT = ("http_200", "sse_complete")
 EXPECTED = {*ISOLATION, *TRANSPORT, "two_requests", "final_step", "answer_marker"}
 
@@ -64,10 +64,13 @@ def inference(data, code):
     if type(shell["exit"]) not in (int, type(None)) or type(shell["truncated"]) not in (bool, type(None)):
         return invalid
     if net is not None:
-        if not isinstance(net, dict) or set(net) != {"interfaces", "loopback", "ipv4_routes"}:
+        counts = {"interfaces", "ipv4_routes", "ipv6_addresses", "ipv6_local", "ipv6_reject", "ipv6_unexpected"}
+        if not isinstance(net, dict) or set(net) != counts | {"loopback"}:
             return invalid
-        if type(net["loopback"]) is not bool or any(type(net[k]) is not int or net[k] < 0 for k in ("interfaces", "ipv4_routes")):
+        if type(net["loopback"]) is not bool or any(type(net[k]) is not int or net[k] < 0 for k in counts):
             return invalid
+    if checks["ipv6_loopback_only"] != ipv6_isolated(net):
+        return invalid
     if checks["one_shell"] != successful(shell) or checks["loopback_no_ipv4_routes"] != isolated(net):
         return invalid
     if shell["completed"] and shell["command"] and (shell["exit"] is None or shell["truncated"] is None):
@@ -133,6 +136,7 @@ def summarize(rows):
     ready = transport == PASS and checks.get("shell_marker") and checks.get("final_step")
     return {
         "Local security fixtures": aggregate(controls + shell),
+        "IPv6 loopback only": check("ipv6_loopback_only") if checks.get("one_shell") else SKIP,
         "Inference transport": transport,
         "Two requests": check("two_requests"),
         "Final step": check("final_step"),
@@ -160,6 +164,8 @@ def run(cmd, local=False, fixture=None):
         except (ValueError, KeyError, TypeError, AttributeError):
             return dict(status=UNKNOWN, reason="missing inference evidence")
     if proc.returncode:
+        if fixture == "isolated-v1" and b"network evidence unavailable" in proc.stderr.splitlines():
+            return dict(status=UNKNOWN, reason="unreadable network output")
         if b"AssertionError" in proc.stderr or proc.returncode == 42:
             return dict(status=FAIL, reason="fixture assertion failed")
         return dict(status=UNKNOWN, reason="verifier did not complete", exit=proc.returncode)
