@@ -65,4 +65,4 @@ SH
 python3 -B "$(dirname "$0")/policy_evidence.py" <<<"$result"
 logs=$(docker logs "$server" 2>&1)
 test "$(grep -c 'POST /v1/chat/completions HTTP/1.1" 200' <<<"$logs")" -eq 6 || exit 42
-printf '%s\\n' 'ASSURANCE policy-v1'
+echo "ASSURANCE policy-v1"
