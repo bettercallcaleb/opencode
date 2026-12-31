@@ -16,7 +16,8 @@ TRANSPORT = ("http_200", "sse_complete")
 EXPECTED = {*ISOLATION, *TRANSPORT, "two_requests", "final_step", "answer_marker"}
 
 
-FIXTURES = {"managed admission and MCP": "managed-v1", "isolated shell": "isolated-v1"}
+VERSION = "1.0.0-rc.1"
+FIXTURES = {"directory policy": "policy-v1", "managed admission and MCP": "managed-v1", "isolated shell": "isolated-v1"}
 REQUIRED = (*FIXTURES, "local inference", "build record", "metadata")
 
 
@@ -137,7 +138,7 @@ def summarize(rows):
         value = checks.get(name)
         return PASS if value is True else FAIL if value is False else SKIP
 
-    controls = [rows.get(name, {}).get("status", SKIP) for name in ("managed admission and MCP", "isolated shell")]
+    controls = [rows.get(name, {}).get("status", SKIP) for name in FIXTURES]
     shell = [check(name) for name in ISOLATION] if checks.get("one_shell") else [SKIP]
     transport = aggregate([check(name) for name in TRANSPORT])
     ready = transport == PASS and checks.get("shell_marker") and checks.get("final_step")
@@ -185,6 +186,7 @@ def run(cmd, local=False, fixture=None):
 
 
 def report(data, folder):
+    data["suite_version"] = VERSION
     validate(data)
     states = [row["status"] for row in data["required"].values()]
     data["status"] = aggregate(states)
@@ -194,7 +196,7 @@ def report(data, folder):
     raw = json.dumps(data, indent=2, sort_keys=True)
     folder.mkdir(parents=True, exist_ok=False)
     (folder / "report.json").write_text(raw + "\n")
-    lines = ["# Enterprise Assurance V1 · " + data["status"], "", "| Required fixture | Status | Reason |", "|---|---|---|"]
+    lines = ["# Enterprise Assurance " + VERSION + " · " + data["status"], "", "| Required fixture | Status | Reason |", "|---|---|---|"]
     for name, row in data["required"].items():
         lines.append(f'| {name} | {row["status"]} | {row.get("reason", "")} |')
     lines.extend(["", "| Scope | Status |", "|---|---|"])
@@ -210,16 +212,17 @@ def main(binary, folder):
     status = capture("git", "status", "--porcelain", "--untracked-files=all")
     env = dict(python=platform.python_version(), kernel=platform.release(), bun=capture("bun", "--version"),
                docker=capture("docker", "info", "--format", "{{.ServerVersion}}"))
-    rows = {name: dict(status=SKIP) for name in ("managed admission and MCP", "isolated shell", "local inference")}
+    rows = {name: dict(status=SKIP) for name in (*FIXTURES, "local inference")}
     checksum = digest(binary)
     rows["build record"] = verify(binary, sha, status, env["bun"], checksum)
     if rows["build record"]["status"] == PASS:
         rows["managed admission and MCP"] = run(["bun", "script/verify-managed.ts", binary], fixture="managed-v1")
         if env["docker"]:
+            rows["directory policy"] = run(["bash", "script/verify-policy.sh", binary], fixture="policy-v1")
             rows["isolated shell"] = run(["bash", "script/verify-isolated.sh", binary], fixture="isolated-v1")
             rows["local inference"] = run([sys.executable, "-B", "script/verify-local-inference.py", binary], True)
         else:
-            for name in ("isolated shell", "local inference"):
+            for name in ("directory policy", "isolated shell", "local inference"):
                 rows[name] = dict(status=UNKNOWN, reason="Docker unavailable")
         after = verify(binary, capture("git", "rev-parse", "HEAD"),
                        capture("git", "status", "--porcelain", "--untracked-files=all"),

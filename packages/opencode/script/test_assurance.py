@@ -245,7 +245,7 @@ class Assurance(unittest.TestCase):
         parts = [dict(type="text", text="nonce"), shell, dict(type="step-start"),
                  dict(type="text", text="wrong"), dict(type="step-finish", reason="stop")]
         data = assess([stream(chunk + end)] * 2, parts, "nonce")
-        rows = {"managed admission and MCP": dict(status="PASS"), "isolated shell": dict(status="PASS"),
+        rows = {"directory policy": dict(status="PASS"), "managed admission and MCP": dict(status="PASS"), "isolated shell": dict(status="PASS"),
                 "local inference": dict(status="FAIL", evidence=data)}
         self.assertEqual(summarize(rows)["Local security fixtures"], "PASS")
         self.assertEqual(summarize(rows)["Model returned value"], "FAIL")
@@ -285,8 +285,28 @@ class Assurance(unittest.TestCase):
             row = run([sys.executable, "-c", "print(" + repr(output) + ")"], fixture="managed-v1")
             self.assertEqual(row["status"], "PASS" if output == label else "INCONCLUSIVE")
 
+    def test_directory_policy(self):
+        from network_evidence import DENIAL
+        from policy_evidence import verify
+        events = []
+        for cwd in ("/tmp/project", "/tmp/outside", "/tmp/project"):
+            part = shell_part("nonce")
+            part["state"]["input"] = dict(command="mkdir proof", workdir=cwd)
+            events.append(dict(type="tool_use", part=part))
+        self.assertFalse(verify(events))
+        denied = events[1]["part"]["state"]
+        denied.update(status="error", error=DENIAL + " external_directory", metadata={})
+        self.assertTrue(verify(events))
+        self.assertFalse(verify(events[:-1]))
+        self.assertFalse(verify(events + [dict(type="error")]))
+        denied["error"] = "permission denied"
+        self.assertFalse(verify(events))
+        denied["error"] = DENIAL + " bash"
+        self.assertFalse(verify(events))
+
     def test_required(self):
-        rows = {"managed admission and MCP": dict(status="PASS", exit=0, completion="managed-v1"),
+        rows = {"directory policy": dict(status="PASS", exit=0, completion="policy-v1"),
+                "managed admission and MCP": dict(status="PASS", exit=0, completion="managed-v1"),
                 "isolated shell": dict(status="PASS", exit=0, completion="isolated-v1"),
                 "local inference": inference(self.evidence(), 0), "build record": dict(status="PASS", record_sha256="a"*64),
                 "metadata": dict(status="PASS")}

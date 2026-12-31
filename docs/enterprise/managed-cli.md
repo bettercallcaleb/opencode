@@ -60,7 +60,7 @@ This unsigned local record helps detect accidental reuse. It assumes trusted scr
 
 The scope table separates local security fixtures, HTTP and SSE completion, request count, final step and model correctness. Only text from the last CLI step after the shell is scored. The step must end with stop and the CLI must emit no error event. Earlier text cannot supply the answer. Missing shell evidence makes the local security summary inconclusive. A missing valid model trial leaves answer scoring and formatting NOT TESTED. The overall required result still includes the model returning the random value.
 
-The suite requires all five evidence rows. Managed and isolated fixtures must exit successfully and emit their own unique final completion line. The inference validator rejects duplicate JSON keys, unexpected fields and malformed answer summaries. It recomputes request count, HTTP success and SSE completion from individual records. Contradictory request results fail. Missing evidence blocks a pass. These checks establish internal consistency only. They cannot reconstruct discarded answer text or authenticate the runner.
+The suite requires all six evidence rows. Managed and isolated fixtures must exit successfully and emit their own unique final completion line. The inference validator rejects duplicate JSON keys, unexpected fields and malformed answer summaries. It recomputes request count, HTTP success and SSE completion from individual records. Contradictory request results fail. Missing evidence blocks a pass. These checks establish internal consistency only. They cannot reconstruct discarded answer text or authenticate the runner.
 
 Both Linux fixtures parse the full /proc/net/dev and /proc/net/route headers, require 16 numeric counters per device and accept only lo with an empty IPv4 route table. The synthetic fixture also checks the namespace identifier. The real-model fixture requires a single completed Bash tool event with the expected command, exit code zero and untruncated output. Its report retains tool count, command match, execution flags and network counts without recording raw command output. Missing execution metadata or unreadable network output prevents a pass. These observations describe the sampled namespace at command time. They do not test DNS policy or continuous isolation.
 
@@ -93,3 +93,13 @@ Each pair alternates the order of full output and neutral text padded with repea
 The report distinguishes the observed execution outcome from fixture eligibility. SUCCESS requires a completed tool event with exit zero. PROCESS_FAILED requires a nonzero exit. TIMEOUT uses the CLI timeout trailer with an explicit null exit. POLICY_DENIED and INPUT_INVALID require recognized tool error prefixes. Unknown errors or ambiguous process evidence yield INCONCLUSIVE. These are CLI observations, not independent OS process attestations.
 
 A denied call does not satisfy the positive shell fixture. The network observation remains untested. A successful command still needs the exact expected command, default or fixture project directory, untruncated output, marker and network evidence. Diagnostic traces retain per-event outcomes and directory categories, never raw paths or error messages. Repeated calls are classified separately and cannot satisfy the single-call requirement.
+
+## Enterprise Assurance 1.0.0-rc.1
+
+This candidate versions the assurance scripts and report format only. Use the recorded build and suite commands above. Earlier reports lack the mandatory directory policy row and cannot certify this candidate. A failed model answer still fails the suite. Use a fresh output directory and retain both report files with the build record.
+
+Run the independent control with the cached images and trusted loopback test binary from packages/opencode.
+
+    bash script/verify-policy.sh "$BINARY_PATH"
+
+Three fresh CLI runs share a disposable offline container. A synthetic model requests mkdir proof in the project, a writable external directory, then the project again. The check requires success, explicit external directory policy refusal and recovery in order. It verifies both project creations and absence of the external directory change. Generic errors, missing recovery or a successful external creation cannot pass. This covers the fixture configuration only. It does not establish an OS-wide sandbox or production readiness.
