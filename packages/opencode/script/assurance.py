@@ -2,6 +2,7 @@ from assurance_build import digest, verify
 import json
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,85 @@ PASS, FAIL, UNKNOWN, SKIP = "PASS", "FAIL", "INCONCLUSIVE", "NOT TESTED"
 ISOLATION = ("one_shell", "shell_marker", "loopback_no_ipv4_routes")
 TRANSPORT = ("http_200", "sse_complete")
 EXPECTED = {*ISOLATION, *TRANSPORT, "two_requests", "final_step", "answer_marker"}
+
+
+FIXTURES = {"managed admission and MCP": "managed-v1", "isolated shell": "isolated-v1"}
+REQUIRED = (*FIXTURES, "local inference", "build record", "metadata")
+
+
+def unique(items):
+    result = dict(items)
+    if len(items) != len(result):
+        raise ValueError("duplicate evidence")
+    return result
+
+
+def inference(data, code):
+    invalid = dict(status=UNKNOWN, reason="invalid inference evidence")
+    if not isinstance(data, dict) or not isinstance(data.get("requests"), list):
+        return invalid
+    records = data["requests"]
+    for r in records:
+        if not isinstance(r, dict) or set(r) != {"http", "done"} or type(r["done"]) is not bool:
+            return invalid
+        if r["http"] is not None and (type(r["http"]) is not int or not 100 <= r["http"] <= 599):
+            return invalid
+        if r["done"] and r["http"] != 200:
+            return invalid
+    if set(data) == {"requests", "incomplete"} and data["incomplete"] is True:
+        bad = any(r["http"] is not None and (r["http"] != 200 or not r["done"]) for r in records)
+        return dict(status=FAIL if bad else UNKNOWN, reason="CLI incomplete", evidence=data)
+    if set(data) != {"requests", "checks", "exact_format", "text_parts", "answer_chars", "answer_sha256"}:
+        return invalid
+    checks = data["checks"]
+    if not isinstance(checks, dict) or set(checks) != EXPECTED or any(type(v) is not bool for v in checks.values()):
+        return invalid
+    if type(data["exact_format"]) is not bool or any(type(data[k]) is not int or data[k] < 0 for k in ("text_parts", "answer_chars")):
+        return invalid
+    if not sha256(data["answer_sha256"]):
+        return invalid
+    observed = dict(two_requests=len(records) == 2,
+                    http_200=bool(records) and all(r["http"] == 200 for r in records),
+                    sse_complete=bool(records) and all(r["done"] for r in records))
+    if any(checks[k] != v for k, v in observed.items()):
+        return dict(status=FAIL, reason="request evidence contradicts checks")
+    size = data["answer_chars"]
+    if (size and not data["text_parts"]) or (checks["answer_marker"] and size < 16):
+        return invalid
+    if data["exact_format"] != (checks["answer_marker"] and size == 16):
+        return invalid
+    if not checks["one_shell"] and any(checks[k] for k in ("shell_marker", "loopback_no_ipv4_routes", "final_step")):
+        return invalid
+    failed = [k for k, v in checks.items() if not v]
+    if not failed and code != 0:
+        return dict(status=UNKNOWN, reason="runner error")
+    return dict(status=FAIL if failed else PASS, reason=", ".join(failed), evidence=data, exit=code)
+
+
+def sha256(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def validate(data):
+    rows = data["required"]
+    for name in REQUIRED:
+        row = rows.setdefault(name, dict(status=UNKNOWN, reason="missing mandatory evidence"))
+        if row.get("status") != PASS:
+            continue
+        if name in FIXTURES:
+            valid = row.get("exit") == 0 and row.get("completion") == FIXTURES[name]
+        elif name == "local inference":
+            rows[name] = inference(row.get("evidence"), row.get("exit"))
+            continue
+        elif name == "build record":
+            valid = sha256(row.get("record_sha256"))
+        else:
+            env = data.get("environment", {})
+            valid = (data.get("dirty") is False and sha256(data.get("binary_sha256"))
+                     and re.fullmatch("[0-9a-f]{40}", data.get("git") or "")
+                     and all(env.get(k) for k in ("python", "kernel", "bun", "docker")))
+        if not valid:
+            rows[name] = dict(status=UNKNOWN, reason="missing mandatory evidence")
 
 
 def aggregate(states):
@@ -48,7 +128,7 @@ def capture(*cmd):
         return None
 
 
-def run(cmd, local=False):
+def run(cmd, local=False, fixture=None):
     if not shutil.which(cmd[0]):
         return dict(status=UNKNOWN, reason="missing runner")
     try:
@@ -57,31 +137,27 @@ def run(cmd, local=False):
         return dict(status=UNKNOWN, reason="runner unavailable or timed out")
     if local:
         try:
-            data = json.loads(proc.stdout)
-            if data.get("incomplete"):
-                bad = any(r["http"] is not None and (r["http"] != 200 or not r["done"]) for r in data["requests"])
-                return dict(status=FAIL if bad else UNKNOWN, reason="CLI incomplete", evidence=data)
-            if set(data["checks"]) != EXPECTED or not all(isinstance(v, bool) for v in data["checks"].values()):
-                return dict(status=UNKNOWN, reason="incomplete check set")
-            if not isinstance(data.get("exact_format"), bool):
-                return dict(status=UNKNOWN, reason="incomplete check set")
-            failed = [k for k, v in data["checks"].items() if v is not True]
-            if not failed and proc.returncode:
-                return dict(status=UNKNOWN, reason="runner error")
-            return dict(status=FAIL if failed else PASS, reason=", ".join(failed), evidence=data)
+            return inference(json.loads(proc.stdout, object_pairs_hook=unique), proc.returncode)
         except (ValueError, KeyError, TypeError, AttributeError):
             return dict(status=UNKNOWN, reason="missing inference evidence")
     if proc.returncode:
         if b"AssertionError" in proc.stderr or proc.returncode == 42:
             return dict(status=FAIL, reason="fixture assertion failed")
         return dict(status=UNKNOWN, reason="verifier did not complete", exit=proc.returncode)
-    return dict(status=PASS, exit=0)
+    lines = proc.stdout.splitlines()
+    expected = f"ASSURANCE {fixture}".encode()
+    if fixture not in FIXTURES.values() or not lines or lines[-1] != expected or lines.count(expected) != 1:
+        return dict(status=UNKNOWN, reason="missing or ambiguous fixture completion")
+    return dict(status=PASS, exit=0, completion=fixture)
 
 
 def report(data, folder):
+    validate(data)
     states = [row["status"] for row in data["required"].values()]
     data["status"] = aggregate(states)
     data["summary"] = summarize(data["required"])
+    exact = data["required"]["local inference"].get("evidence", {}).get("exact_format")
+    data["format"] = SKIP if data["summary"]["Model returned value"] == SKIP else PASS if exact else FAIL
     raw = json.dumps(data, indent=2, sort_keys=True)
     folder.mkdir(parents=True, exist_ok=False)
     (folder / "report.json").write_text(raw + "\n")
@@ -105,9 +181,9 @@ def main(binary, folder):
     checksum = digest(binary)
     rows["build record"] = verify(binary, sha, status, env["bun"], checksum)
     if rows["build record"]["status"] == PASS:
-        rows["managed admission and MCP"] = run(["bun", "script/verify-managed.ts", binary])
+        rows["managed admission and MCP"] = run(["bun", "script/verify-managed.ts", binary], fixture="managed-v1")
         if env["docker"]:
-            rows["isolated shell"] = run(["bash", "script/verify-isolated.sh", binary])
+            rows["isolated shell"] = run(["bash", "script/verify-isolated.sh", binary], fixture="isolated-v1")
             rows["local inference"] = run([sys.executable, "-B", "script/verify-local-inference.py", binary], True)
         else:
             for name in ("isolated shell", "local inference"):
@@ -119,11 +195,8 @@ def main(binary, folder):
             rows["build record"] = dict(status=FAIL, reason="build evidence changed during verification")
     ok = sha and status == "" and checksum and all(env.values())
     rows["metadata"] = dict(status=PASS if ok else UNKNOWN, reason="" if ok else "missing metadata, binary or clean checkout")
-    exact = rows["local inference"].get("evidence", {}).get("exact_format")
-    if summarize(rows)["Model returned value"] == SKIP:
-        exact = None
     return report(dict(git=sha, dirty=None if status is None else bool(status), binary_sha256=checksum,
-                       environment=env, required=rows, format=SKIP if exact is None else PASS if exact else FAIL), folder)
+                       environment=env, required=rows), folder)
 
 
 if __name__ == "__main__":

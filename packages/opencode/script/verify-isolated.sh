@@ -44,7 +44,7 @@ server.serve_forever()
 PY
 )
 server=$(docker run -d "${flags[@]}" --network none "$fixture" python -u -c "$code")
-trap 'docker logs "$server" || true; docker rm -f "$server" >/dev/null' EXIT
+trap 'docker logs "$server" >&2 || true; docker rm -f "$server" >/dev/null' EXIT
 for i in {1..50}; do
   if docker logs "$server" 2>&1 | grep -q '^ready'; then break; fi
   sleep .1
@@ -65,3 +65,4 @@ logs=$(docker logs "$server" 2>&1)
 test "$(grep -c '^verified child' <<<"$logs")" -eq 1 || exit 42
 test "$(grep -c '^requested ' <<<"$logs")" -eq 1 || exit 42
 test "$(grep -c 'POST /v1/chat/completions HTTP/1.1" 200' <<<"$logs")" -eq 2 || exit 42
+printf '%s\n' 'ASSURANCE isolated-v1'

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from assurance_build import digest, receipt, verify
-from assurance import report, run, summarize
+from assurance import inference, report, run, summarize
 from inference_evidence import assess, relay_stream
 
 chunk = b'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\n'
@@ -79,12 +79,52 @@ class Assurance(unittest.TestCase):
         self.assertEqual(summarize(rows)["Inference transport"], "FAIL")
         self.assertEqual(summarize(rows)["Model returned value"], "NOT TESTED")
 
+    def evidence(self):
+        marker = "abcdef0123456789"
+        shell = dict(tool="bash", state=dict(status="completed", output=marker + "\nheader\nheader\nlo: 0\nIface"))
+        parts = [shell, dict(type="step-start"), dict(type="text", text=marker), dict(type="step-finish", reason="stop")]
+        return assess([stream(chunk + end)] * 2, parts, marker)
+
+    def test_consistency(self):
+        data = self.evidence()
+        self.assertEqual(inference(data, 0)["status"], "PASS")
+        for key in data:
+            partial = data.copy()
+            del partial[key]
+            self.assertEqual(inference(partial, 0)["status"], "INCONCLUSIVE")
+        for records in [[], [dict(http=503, done=False)], [stream(chunk), stream(chunk + end)]]:
+            self.assertEqual(inference(dict(data, requests=records), 0)["status"], "FAIL")
+        for change in [dict(text_parts=0), dict(answer_chars=17), dict(answer_sha256="bad"),
+                       dict(extra="private"), dict(checks=dict(data["checks"], one_shell=False))]:
+            self.assertEqual(inference(data | change, 0)["status"], "INCONCLUSIVE")
+        self.assertEqual(inference(data, 1)["status"], "INCONCLUSIVE")
+        duplicate = '{"checks":{},' + json.dumps(data)[1:]
+        self.assertEqual(run([sys.executable, "-c", "print(" + repr(duplicate) + ")"], True)["status"], "INCONCLUSIVE")
+
+    def test_completion(self):
+        label = "ASSURANCE managed-v1"
+        for output in ["", label + "\n" + label, label + "\ntrailing", "ASSURANCE isolated-v1", label]:
+            row = run([sys.executable, "-c", "print(" + repr(output) + ")"], fixture="managed-v1")
+            self.assertEqual(row["status"], "PASS" if output == label else "INCONCLUSIVE")
+
+    def test_required(self):
+        rows = {"managed admission and MCP": dict(status="PASS", exit=0, completion="managed-v1"),
+                "isolated shell": dict(status="PASS", exit=0, completion="isolated-v1"),
+                "local inference": inference(self.evidence(), 0), "build record": dict(status="PASS", record_sha256="a"*64),
+                "metadata": dict(status="PASS")}
+        for missing in [None, *rows]:
+            with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
+                data = dict(required={k: v for k, v in rows.items() if k != missing}, format="PASS",
+                            dirty=False, git="a"*40, binary_sha256="b"*64,
+                            environment=dict(bun="1", python="3", docker="29", kernel="6"))
+                self.assertEqual(report(data, Path(root) / "out"), 0 if missing is None else 2)
+
     def test_reports(self):
         data = assess([stream(chunk), stream(chunk + end)], [], "nonce")
         broken = run([sys.executable, "-c", "print(" + repr(json.dumps(data)) + ")"], True)
         self.assertIn("sse_complete", broken["reason"])
         cases = [(broken, "FAIL", 1), (run(["/missing/runner"]), "INCONCLUSIVE", 2),
-                 (dict(status="NOT TESTED"), "INCONCLUSIVE", 2), (dict(status="PASS"), "PASS", 0)]
+                 (dict(status="NOT TESTED"), "INCONCLUSIVE", 2), (dict(status="PASS"), "INCONCLUSIVE", 2)]
         for row, state, code in cases:
             with tempfile.TemporaryDirectory() as root, contextlib.redirect_stdout(io.StringIO()):
                 folder = Path(root) / "out"

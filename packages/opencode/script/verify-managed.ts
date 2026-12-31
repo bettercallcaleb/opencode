@@ -84,3 +84,4 @@ try {
   server.stop(true)
   await fs.rm(cwd, { recursive: true, force: true })
 }
+console.log("ASSURANCE managed-v1")
